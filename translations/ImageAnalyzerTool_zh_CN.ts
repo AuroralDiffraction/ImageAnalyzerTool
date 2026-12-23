@@ -420,8 +420,8 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+8"/>
-        <source>Sub-sample (as extract_hsi_channels.m)</source>
-        <translation>子采样（同 extract_hsi_channels.m）</translation>
+        <source>Sub-sample</source>
+        <translation>子采样</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -481,8 +481,8 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+1"/>
-        <source>ADC bit depth. Values above 2^bits − 1 are taken as MSB-aligned in a 16-bit container and shifted down, as hsi_reconstruct.m does.</source>
-        <translation>ADC 位深。超过 2^位数 − 1 的数值视为存放在 16 位容器中的高位对齐数据并右移，与 hsi_reconstruct.m 相同。</translation>
+        <source>ADC bit depth. Values above 2^bits − 1 are taken as MSB-aligned in a 16-bit container and shifted down.</source>
+        <translation>ADC 位深。超过 2^位数 − 1 的数值视为存放在 16 位容器中的高位对齐数据并右移。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -1200,8 +1200,8 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+6"/>
-        <source>Spectrum per pixel from the spectral response (Wiener estimate) → CIE 1931 XYZ → white balance → sRGB, as hsi_reconstruct.m. Without a spectral response, a natural false-colour picture is shown.</source>
-        <translation>由光谱响应估计每个像素的光谱（维纳估计）→ CIE 1931 XYZ → 白平衡 → sRGB，与 hsi_reconstruct.m 相同。未加载光谱响应时显示接近自然色的伪彩色图像。</translation>
+        <source>Spectrum per pixel from the spectral response (Wiener estimate) → CIE 1931 XYZ → white balance → sRGB. Without a spectral response, a natural false-colour picture is shown.</source>
+        <translation>由光谱响应估计每个像素的光谱（维纳估计）→ CIE 1931 XYZ → 白平衡 → sRGB。未加载光谱响应时显示接近自然色的伪彩色图像。</translation>
     </message>
     <message>
         <location line="+20"/>

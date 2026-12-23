@@ -5,7 +5,7 @@
 // Optional comparison with MATLAB results on real sensor data: set
 // IAT_LOCAL_HSI_DATA to a folder holding
 //   <name>.tif / <name>.tiff        a raw 4 × 4 mosaic
-//   <name>_cube.mat                 hsi_reconstruct.m's output for it (cube, M, reconRGB)
+//   <name>_cube.mat                 MATLAB's result for it (cube, M, reconRGB)
 //   reconstruction_matrix.mat       the spectral response (lambda, QE_percent)
 // Those files are private and must never be added to the repository; without
 // the variable the test is skipped.
@@ -170,7 +170,7 @@ void TestHsi::layout()
 
 void TestHsi::extractSubsample()
 {
-    // extract_hsi_channels.m: cube(:, :, map(r, c)) = img(r:4:end, c:4:end).
+    // Sub-sampling rule: cube(:, :, map(r, c)) = img(r:4:end, c:4:end).
     const MosaicLayout m = MosaicLayout::defaultLayout();
     ExtractOptions o;
     o.bitDepth = 0;
@@ -245,7 +245,7 @@ void TestHsi::extractFullResolution()
 
 void TestHsi::extractScalesMsbAligned()
 {
-    // 14-bit data stored MSB-aligned (× 4) is shifted down, as hsi_reconstruct.m does.
+    // 14-bit data stored MSB-aligned (× 4) is shifted down.
     const MosaicLayout m = MosaicLayout::defaultLayout();
     Image2D img = codedMosaic(2, 2, m);
     for (qsizetype i = 0; i < img.pixelCount(); ++i)
@@ -1040,7 +1040,7 @@ void TestHsi::localMatlabParity()
         };
         const MatVariable* cubeVar = var("cube");
         QVERIFY(cubeVar);
-        ExtractOptions o;  // hsi_reconstruct.m's defaults: bit depth 14, black level 0
+        ExtractOptions o;  // the MATLAB reference's settings: bit depth 14, black level 0
         const ExtractResult r = extract(raw.data.frame(0), o);
         QVERIFY2(r.ok(), qPrintable(r.error));
         QCOMPARE(r.cube.rows(), cubeVar->data.rows());

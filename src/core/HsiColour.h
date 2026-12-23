@@ -9,7 +9,7 @@
 namespace iat::hsi {
 
 // Spectral response (quantum efficiency) of every channel: the forward model
-// s = A · L of hsi_reconstruct.m, A = QEᵀ.
+// s = A · L, A = QEᵀ.
 struct SpectralResponse {
     QVector<double> lambda;           // wavelengths in nm, ascending (nL)
     QVector<QVector<double>> qe;      // qe[b][i]: channel b+1 at lambda[i], as a fraction (0..1)
@@ -19,14 +19,14 @@ struct SpectralResponse {
     bool isNull() const { return qe.isEmpty() || lambda.isEmpty(); }
 
     // Filter peak of every channel, after subtracting the broadband
-    // background shared by all channels (as hsi_reconstruct.m prints them).
+    // background shared by all channels.
     QVector<double> peaks() const;
     // Width at half maximum of every channel's background-subtracted peak, in nm.
     QVector<double> fwhm() const;
 };
 
 enum class WhiteBalance {
-    GrayWorld,   // the scene average is grey (hsi_reconstruct.m's default)
+    GrayWorld,   // the scene average is grey (the default)
     WhitePatch,  // the brightest pixels (whitePercentile of Y) are white
     Reference,   // the mean of a reference area (a white or grey target) is white
     Flat,        // no balancing: an equal-energy illuminant
@@ -52,7 +52,7 @@ QVector<double> xyzMatrix(const SpectralResponse& response, double sigmaNm, doub
 
 // 3 × B matrix (row-major) from channel values to linear sRGB, including the
 // white balance (Bradford adaptation from the scene white to D65) for this
-// cube: reconRGB of hsi_reconstruct.m. `xyz` is xyzMatrix(); `response` is
+// cube: a 3 × bands matrix. `xyz` is xyzMatrix(); `response` is
 // needed for WhiteBalance::Flat only. Empty on failure. `whiteXyz`, if
 // given, receives the scene white (Y = 1).
 QVector<double> rgbMatrix(const Cube& cube, const QVector<double>& xyz, const ColourSettings& settings,
@@ -69,7 +69,7 @@ QImage renderRgb(const Cube& cube, const QVector<double>& rgb3xB, double exposur
 // zero outside 380–780 nm), interpolated from the 5 nm table.
 QVector<double> cie1931(const QVector<double>& lambda);
 
-// Nearest-rank percentile as in hsi_reconstruct.m: sorted x at
+// Nearest-rank percentile: sorted x at
 // round(q/100 · n) (1-based, clamped). NaNs are ignored.
 double percentileOf(std::vector<double> values, double q);
 

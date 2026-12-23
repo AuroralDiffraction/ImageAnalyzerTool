@@ -20,7 +20,7 @@ constexpr int kBands = kPattern * kPattern;
 
 // Which channel (1..16) sits at each position of the 4 × 4 super-pixel,
 // row by row (left → right, top → bottom as seen on the sensor). This is
-// `mosaicLayout` / `map` of hsi_reconstruct.m and extract_hsi_channels.m.
+// `mosaicLayout` in exported .mat files.
 struct MosaicLayout {
     std::array<int, kBands> channel{};
 
@@ -41,7 +41,7 @@ struct MosaicLayout {
 
     int at(int row, int col) const { return channel[size_t(row * kPattern + col)]; }
     void set(int row, int col, int ch) { channel[size_t(row * kPattern + col)] = ch; }
-    // Every channel 1..16 exactly once (the check of hsi_reconstruct.m).
+    // Every channel 1..16 exactly once.
     bool isValid() const;
     // Row and column (0-based) of `ch` (1-based) in the super-pixel.
     void positionOf(int ch, int& row, int& col) const;
@@ -106,8 +106,8 @@ private:
 
 // How the 16 channels are taken out of the raw mosaic.
 enum class ExtractMethod {
-    // One value per super-pixel and channel: rows/4 × cols/4 × 16, exactly
-    // what extract_hsi_channels.m does. Every band is sampled at a slightly
+    // One value per super-pixel and channel: rows/4 × cols/4 × 16:
+    // cube(:, :, map(r, c)) = img(r:4:end, c:4:end). Every band is sampled at a slightly
     // different place in the super-pixel (up to ¾ of a cube pixel apart).
     Subsample,
     // As Subsample, but each band is resampled (bilinear) to the centre of
@@ -129,7 +129,7 @@ struct ExtractOptions {
     MosaicLayout layout = MosaicLayout::defaultLayout();
     double blackLevel = 0.0;      // subtracted from every pixel, in DN
     int bitDepth = 14;            // ADC bit depth; 0 = no check for MSB-aligned data
-    bool clipNegative = true;     // max(raw − black, 0), as hsi_reconstruct.m does
+    bool clipNegative = true;     // max(raw − black, 0)
     ExtractMethod method = ExtractMethod::Subsample;
 };
 
@@ -143,7 +143,7 @@ struct ExtractResult {
 // Raw mosaic (rows × cols, any size ≥ 4 × 4; cropped to a multiple of 4)
 // → cube with bands in channel order 1..16. If the largest value exceeds
 // 2^bitDepth − 1, the data is taken to be MSB-aligned in a 16-bit container
-// and shifted down, as hsi_reconstruct.m does.
+// and shifted down.
 ExtractResult extract(const Image2D& raw, const ExtractOptions& options);
 // 2^−(16 − bitDepth) if the image's largest value exceeds 2^bitDepth − 1
 // (MSB-aligned data), else 1: the scaling extract() applies.

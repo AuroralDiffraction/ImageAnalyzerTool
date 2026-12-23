@@ -421,7 +421,7 @@ QWidget* HsiWorkspace::buildMosaicGroup()
 
     auto* form = new QFormLayout;
     m_method = new QComboBox(g);
-    m_method->addItem(tr("Sub-sample (as extract_hsi_channels.m)"));
+    m_method->addItem(tr("Sub-sample"));
     m_method->addItem(tr("Sub-sample + registration (recommended)"));
     m_method->addItem(tr("Full resolution: bilinear"));
     m_method->addItem(tr("Full resolution: PPID demosaic"));
@@ -444,7 +444,7 @@ QWidget* HsiWorkspace::buildMosaicGroup()
     m_bitDepth = intSpin(g, 0, 16, 14);
     m_bitDepth->setSpecialValueText(tr("no check"));
     m_bitDepth->setToolTip(tr("ADC bit depth. Values above 2^bits − 1 are taken as MSB-aligned in a 16-bit "
-                              "container and shifted down, as hsi_reconstruct.m does."));
+                              "container and shifted down."));
     form->addRow(tr("Bit depth:"), m_bitDepth);
     m_clipNegative = new QCheckBox(tr("Clip negative values to 0"), g);
     m_clipNegative->setChecked(true);
@@ -803,7 +803,7 @@ QWidget* HsiWorkspace::buildViewOptions()
     {
         auto* l = new QHBoxLayout;
         l->addWidget(hint(tr("Spectrum per pixel from the spectral response (Wiener estimate) → CIE 1931 XYZ → white "
-                             "balance → sRGB, as hsi_reconstruct.m. Without a spectral response, a natural false-colour picture is shown."), nullptr));
+                             "balance → sRGB. Without a spectral response, a natural false-colour picture is shown."), nullptr));
         page(l);
     }
     // False colour

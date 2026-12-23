@@ -249,7 +249,7 @@ static void testHyperspectral(MainWindow& w, ModeSwitch* sw, const QString& expo
     const hsi::Cube& cube = hw->cube();
     check(cube.rows() == 16 && cube.cols() == 20 && std::abs(cube.at(2, 3, 6) - red[6]) < 1e-3
               && std::abs(cube.at(15, 3, 6) - white[6]) < 1e-3,
-          "mosaic → cube in channel order (extract_hsi_channels.m)");
+          "mosaic → cube in channel order");
     {
         bool allViews = true;
         for (int m = 0; m <= int(HsiWorkspace::ViewMode::Classes); ++m) {

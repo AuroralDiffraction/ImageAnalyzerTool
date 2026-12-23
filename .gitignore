@@ -10,7 +10,7 @@ CMakeLists.txt.user*
 __pycache__/
 
 # Private sensor data for local development only. Never commit these:
-# spectral responses / reconstruction matrices, and hsi_reconstruct.m outputs
+# spectral responses / reconstruction matrices, and MATLAB reconstruction outputs
 # (its _cube.mat files contain the QE curves too). Point the optional
 # comparison test at them with IAT_LOCAL_HSI_DATA instead (see tests/tst_hsi.cpp).
 local_data/

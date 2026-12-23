@@ -286,7 +286,7 @@ ExtractResult extract(const Image2D& rawIn, const ExtractOptions& o)
         result.notes << QCoreApplication::translate("iat::hsi", "Cropped from %1 × %2 to %3 × %4 (a multiple of 4).")
                             .arg(rawIn.height()).arg(rawIn.width()).arg(nR).arg(nC);
 
-    // Scale (MSB-aligned data), black level, clipping: as hsi_reconstruct.m.
+    // Scale (MSB-aligned data), black level, clipping.
     double maxValue = -std::numeric_limits<double>::infinity();
     for (int y = 0; y < nR; ++y)
         for (int x = 0; x < nC; ++x)

@@ -12,7 +12,7 @@ namespace iat::hsi {
 namespace {
 
 // CIE 1931 2-degree colour-matching functions, 380-780 nm in 5 nm steps
-// (x̄, ȳ, z̄), the table used by hsi_reconstruct.m.
+// (x̄, ȳ, z̄).
 constexpr double kCie1931[81][3] = {
     {0.001368, 0.000039, 0.006450},  // 380
     {0.002236, 0.000064, 0.010550},  // 385

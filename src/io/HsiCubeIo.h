@@ -45,7 +45,7 @@ QString enviDataPath(const QString& path);
 
 // MATLAB .mat (-v7): `cube` (rows × cols × bands, single or uint16),
 // `wavelengths` (bands × 1, if known), `mosaicLayout` (4 × 4), `units` and
-// `history`. hsi_reconstruct.m's variable names, so the scripts can load it.
+// `history`. MATLAB can load it directly.
 bool writeMat(const Cube& cube, const QString& path, SampleType type, QString* error,
               const std::optional<MosaicLayout>& layout = std::nullopt);
 // Reads the variable `cube`, or else the first 3-D array, from a .mat file.
