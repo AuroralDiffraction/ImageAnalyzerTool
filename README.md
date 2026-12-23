@@ -8,6 +8,8 @@ By [AuroralDiffraction](https://github.com/AuroralDiffraction).
 
 ![Single image mode](docs/screenshot_single.png)
 
+*The images in the screenshots are computer-generated samples, for demonstration only: a rendered scene with simulated sensor noise, not photos or data from a real sensor.*
+
 A tab shows either a **single image** (the mode the app starts in) or **three panels** for dark-frame calibration. The slide switch next to the tabs, at the top right, changes between them: the left icon (one panel) is the single image, the middle icon (three panels) is light, dark and calibrated frames, and the right icon (stacked layers) is the [hyperspectral workspace](#hyperspectral-workspace). Every tab has its own mode.
 
 **Single image**: drop an X × Y or X × Y × Z `.mat` file onto the panel, or one or more TIFF, PNG or JPG images (each file is one frame). The panel has everything a panel of the three-panel mode has: **Single frame** / **Mean**, the frame selector, the histogram with Min/Max contrast, Mean, Std and Noise, and the exports.
