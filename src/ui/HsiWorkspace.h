@@ -79,7 +79,8 @@ public:
     // ---- source
     // A raw mosaic (TIFF / PNG / JPEG / .mat with a 2-D array), a cube
     // (ENVI .hdr / .img, .mat with a 3-D array) or a spectral response
-    // (.mat with lambda + QE, .csv). Returns false and reports why on failure.
+    // (.mat with lambda + QE, .csv), or a sensor profile (.iatsensor).
+    // Returns false and reports why on failure.
     bool loadFile(const QString& path);
     void openFileDialog();
     void importFromWorkspace();
@@ -87,6 +88,8 @@ public:
     void setMosaic(const Image2D& raw, const QString& description);
     void setCube(const hsi::Cube& cube, const QString& description);
     const Image2D& mosaic() const { return m_mosaic; }
+    // An image, cube or spectral response is loaded.
+    bool hasSource() const { return !m_mosaic.isNull() || !m_cubeExtracted.isNull() || !m_responseName.isEmpty(); }
     QString sourceDescription() const { return m_sourceInfo; }
 
     // ---- extraction and processing
@@ -193,6 +196,17 @@ public:
     bool exportView(const QString& path);
     bool exportSpectra(const QString& path, QString* error = nullptr);
 
+public slots:
+    // Ask for a file name, then save (the Export panel's buttons and the File menu).
+    void exportCubeDialog();
+    void exportViewDialog();
+    void exportSpectraDialog();
+
+public:
+    // What went wrong, as shown above the image until it is solved or
+    // dismissed; empty when all is well.
+    QString problem() const;
+
     bool isBusy() const;
     // The "Processing…" indicator over the image is on show.
     bool busyIndicatorVisible() const;
@@ -296,13 +310,20 @@ private:
     double displayScale(int pane) const;  // displayed-image pixels per unprocessed-cube pixel
     double processedScale() const;    // processed-cube pixels per unprocessed-cube pixel
     QRect toProcessed(const QRect& baseRect) const;
-    void exportCubeDialog();
-    void exportViewDialog();
-    void exportSpectraDialog();
+    bool hasSpectra() const;  // something for exportSpectra
     void loadResponseDialog();
     QString lastDir() const;
     void rememberDir(const QString& path);
     void report(const QString& message);
+    // Problems stay on show above the image (the status bar forgets them after
+    // a few seconds). One from an action (loading, saving) goes when the next
+    // action starts, one from making the cube when that succeeds.
+    void showProblem(const QString& message, bool fromJob = false);
+    void clearProblem(bool fromJob = false);
+    void updateProblemBar();
+    // An area drawn on a cube with `from` sensor pixels per cube pixel (1 or
+    // 4; 0: unknown), on one with `to`.
+    static QRect rescaled(const QRect& r, int from, int to);
     QString baseName() const;
 
     // ---- data
@@ -315,6 +336,7 @@ private:
     hsi::Cube m_cube;                  // after processing
     std::optional<hsi::MosaicLayout> m_cubeLayout;  // layout the cube was extracted with
     bool m_fromMosaic = false;
+    int m_sensorPixels = 0;  // sensor pixels per pixel of m_cubeRaw: 4 (sub-sampled), 1 (full resolution), 0 (from a file)
 
     hsi::SpectralResponse m_response;
     QVector<double> m_directRgb;       // a 3 × B matrix loaded as it is
@@ -406,6 +428,10 @@ private:
     hsi::MosaicLayout m_layout = hsi::MosaicLayout::defaultLayout();
     QLabel* m_layoutLabel = nullptr;
     QFrame* m_busyOverlay = nullptr;
+    QFrame* m_problemBar = nullptr;
+    QLabel* m_problemLabel = nullptr;
+    QString m_actionProblem;
+    QString m_jobProblem;
     QTimer* m_busyDelay = nullptr;
     QPushButton* m_clearWhite = nullptr;
     QDoubleSpinBox* m_blackLevel = nullptr;

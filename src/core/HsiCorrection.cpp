@@ -42,6 +42,9 @@ FrameCorrection applyReferenceFrames(const Image2D& raw, const ReferenceFrames& 
     const double* d = hasDark ? f.dark.constData() : nullptr;
     const double* w = hasWhite ? f.white.constData() : nullptr;
     double* o = img.data();
+    if (hasWhite)
+        out.whiteSignal = Image2D(raw.width(), raw.height(), kNaN);
+    double* ws = hasWhite ? out.whiteSignal.data() : nullptr;
     qint64 bad = 0;
     for (qsizetype i = 0; i < raw.pixelCount(); ++i) {
         const double dark = d ? d[i] : 0.0;
@@ -50,6 +53,7 @@ FrameCorrection applyReferenceFrames(const Image2D& raw, const ReferenceFrames& 
             const double ref = w[i] - dark;
             if (ref > 0.0 && std::isfinite(ref)) {
                 v = v / ref * exposureRatio * f.whiteReflectance;
+                ws[i] = ref;
             } else {
                 v = kNaN;
                 ++bad;
@@ -64,8 +68,29 @@ FrameCorrection applyReferenceFrames(const Image2D& raw, const ReferenceFrames& 
     if (exposureRatio != 1.0)
         out.notes << tr("Exposure: scene %1 ms, white %2 ms.").arg(f.sceneExposure).arg(f.whiteExposure);
     if (bad > 0)
-        out.notes << tr("%1 pixels have no signal in the white frame and are left empty.").arg(bad);
+        out.notes << tr("%1 pixels have no signal in the white frame.").arg(bad);
     return out;
+}
+
+QVector<double> channelMeans(const Image2D& mosaic, const MosaicLayout& layout)
+{
+    QVector<double> sum(kBands, 0.0);
+    QVector<qint64> n(kBands, 0);
+    for (int y = 0; y < mosaic.height(); ++y)
+        for (int x = 0; x < mosaic.width(); ++x) {
+            const double v = mosaic.at(x, y);
+            if (!std::isfinite(v))
+                continue;
+            const int b = layout.at(y % kPattern, x % kPattern) - 1;
+            sum[b] += v;
+            ++n[b];
+        }
+    for (int b = 0; b < kBands; ++b) {
+        if (n[b] == 0)
+            return {};
+        sum[b] /= double(n[b]);
+    }
+    return sum;
 }
 
 SpectralCorrection computeCorrection(const SpectralResponse& r, double targetFwhm, double regularisation)
@@ -155,19 +180,55 @@ Cube applyCorrection(const Cube& cube, const SpectralCorrection& c)
     out.units = cube.units;
     out.history = cube.history;
     out.wavelengths = c.centres.size() == V ? c.centres : QVector<double>();
+    // The matrix for the data as it is: for reflectance, scaled so that white
+    // stays 1 (see the header).
+    QVector<double> matrix = c.matrix;
+    bool forReflectance = cube.units == QLatin1String("reflectance") && cube.whiteLevel.size() == B;
+    if (forReflectance) {
+        bool unitRows = true;
+        for (int v = 0; v < V; ++v) {
+            double sum = 0.0;
+            for (int b = 0; b < B; ++b)
+                sum += matrix[qsizetype(v) * B + b];
+            unitRows = unitRows && std::abs(sum - 1.0) < 0.02;
+        }
+        forReflectance = !unitRows;
+    }
+    int kept = 0;
+    if (forReflectance) {
+        const double largest = *std::max_element(cube.whiteLevel.begin(), cube.whiteLevel.end());
+        out.whiteLevel = QVector<double>(V, 0.0);
+        for (int v = 0; v < V; ++v) {
+            double* row = matrix.data() + qsizetype(v) * B;
+            double white = 0.0;
+            for (int b = 0; b < B; ++b)
+                white += row[b] *= cube.whiteLevel[b];
+            const bool usable = white > 1e-6 * largest;
+            for (int b = 0; b < B; ++b)
+                row[b] = usable ? row[b] / white : (V == B && b == v ? 1.0 : 0.0);
+            out.whiteLevel[v] = usable ? white : (V == B ? cube.whiteLevel[v] : 0.0);
+            kept += usable ? 0 : 1;
+        }
+    }
+    if (cube.noiseCovariance.size() == qsizetype(B) * B)
+        out.noiseCovariance = linalg::multiply(linalg::multiply(matrix, cube.noiseCovariance, V, B, B),
+                                               linalg::transpose(matrix, V, B), V, B, V);
     QVector<double> s(B);
     for (qsizetype p = 0; p < cube.planeSize(); ++p) {
         for (int b = 0; b < B; ++b)
             s[b] = cube.band(b)[p];
         for (int v = 0; v < V; ++v) {
             double acc = 0.0;
-            const double* row = c.matrix.constData() + qsizetype(v) * B;
+            const double* row = matrix.constData() + qsizetype(v) * B;
             for (int b = 0; b < B; ++b)
                 acc += row[b] * s[b];
             out.band(v)[p] = float(acc);
         }
     }
     out.history << QStringLiteral("spectral correction (%1 → %2 bands): %3").arg(B).arg(V).arg(c.source);
+    if (forReflectance)
+        out.history << QStringLiteral("spectral correction scaled with the white frame, so that white stays 1%1")
+                           .arg(kept > 0 ? QStringLiteral("; %1 bands could not be corrected").arg(kept) : QString());
     return out;
 }
 

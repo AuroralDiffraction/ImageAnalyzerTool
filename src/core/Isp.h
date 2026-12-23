@@ -1,21 +1,29 @@
 #pragma once
 
 #include "core/Image2D.h"
+#include "core/NoiseModel.h"
 
 #include <QString>
 #include <QStringList>
 #include <QVector>
 
+#include <functional>
 #include <vector>
+
+class QJsonObject;
 
 // A small image signal processing (ISP) pipeline for monochrome sensor data.
 //
 // The pipeline is a fixed chain of stages, in the order a camera ISP applies
 // them to raw data:
 //
-//   black level -> defect pixels -> defect rows/columns -> digital gain
-//   -> denoise -> dynamic range compression -> tone mapping
+//   temporal denoise -> black level -> defect pixels -> defect rows/columns
+//   -> digital gain -> denoise -> dynamic range compression -> tone mapping
 //   -> detail enhancement -> sharpening -> output quantisation
+//
+// Temporal denoising averages frames of the same scene. It comes first
+// because it needs the other frames as they were read; the corrections after
+// it are the same for every frame, so the order makes no difference to them.
 //
 // The colour stages of a camera ISP (demosaic, white balance, colour
 // matrix) are left out: the data is monochrome.
@@ -29,6 +37,18 @@
 // and keep them. Tone mapping converts to display values 0..255 (floating
 // point, not yet rounded); the stages after it work on those. Output
 // quantisation rounds to 8, 6 or 4 bits, with optional dither.
+//
+// Noise: the pipeline knows how the noise depends on the brightness
+// (NoiseModel), measured from the frames of a stack or estimated from the
+// image, and follows it from stage to stage: thresholds given in "× noise σ"
+// mean the noise that is left at that point, at that brightness.
+//
+// Negative values (a dark pixel's noise after the black level) are kept until
+// after denoising: cutting them off earlier makes dark areas too bright.
+//
+// Tone mapping scales every image by its own darkest and brightest values
+// unless a fixed input window is set, which makes images comparable and lets
+// black level and gain show in the result.
 //
 // Everything is done in double precision on one image. The functions are
 // pure (image in, image out) and have no GUI dependency.
@@ -64,6 +84,7 @@ struct AlgorithmSpec {
 };
 
 enum class StageId {
+    Temporal,
     BlackLevel,
     DefectPixel,
     DefectLine,
@@ -77,7 +98,7 @@ enum class StageId {
 };
 
 struct StageSpec {
-    StageId id = StageId::BlackLevel;
+    StageId id = StageId::Temporal;
     const char* key = "";          // stable name, e.g. "denoise"
     const char* name = "";         // translatable
     const char* shortName = "";    // translatable; one or two words, for the node in the chain
@@ -143,6 +164,13 @@ public:
     // exported files (translated = false), or in the interface language.
     QString summary(bool translated) const;
 
+    // All settings, by the stable names in the tables, to save and reuse
+    // them. fromJson() keeps the defaults for what is missing or unknown (a
+    // file from another version) and returns false, with a reason, if the
+    // text is not a pipeline at all.
+    QByteArray toJson() const;
+    static bool fromJson(const QByteArray& json, Pipeline* pipeline, QString* error = nullptr);
+
     bool operator==(const Pipeline& o) const { return m_stages == o.m_stages; }
     bool operator!=(const Pipeline& o) const { return !(*this == o); }
 
@@ -159,12 +187,27 @@ struct Result {
     // bypassed stages.
     QStringList notes;
     double milliseconds = 0.0;
+    // The input values that tone mapping mapped to the ends of its scale
+    // (DN), to lock them for other images. Equal without tone mapping.
+    double windowLow = 0.0;
+    double windowHigh = 0.0;
+};
+
+// What is known about the image besides its pixels. All optional.
+struct Context {
+    // The noise of `input`, measured from its stack (measureNoise). Without
+    // it the noise is estimated from the image.
+    NoiseModel noise;
+    // The frame `offset` frames after (or before, if negative) the input, in
+    // the same units, or a null image if there is none. For temporal
+    // denoising; called from the thread that runs the pipeline.
+    std::function<Image2D(int offset)> neighbour;
 };
 
 // Runs the enabled stages on `input`. NaN and Inf pixels are left as they
 // are (they are ignored by the filters and put back at the end). With no
 // stage enabled the result is the input itself.
-Result run(const Image2D& input, const Pipeline& pipeline);
+Result run(const Image2D& input, const Pipeline& pipeline, const Context& context = {});
 
 // Robust estimate of the standard deviation of the pixel noise, from the
 // median absolute value of a noise-sensitive 3 × 3 difference (so edges and

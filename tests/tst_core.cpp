@@ -1,6 +1,7 @@
 // Unit tests for the MAT-file reader, the TIFF / PNG / JPEG readers and the
 // processing functions.
 
+#include "core/Calibration.h"
 #include "core/Histogram.h"
 #include "core/Processing.h"
 #include "io/ImageFileReader.h"
@@ -54,12 +55,140 @@ MatVariable onlyStack(const QString& path)
     return s.size() == 1 ? s.first() : MatVariable();
 }
 
+// rows × cols × frames of doubles from a function of (row, column, frame).
+template <typename Fn>
+ImageStack makeStack(int rows, int cols, int frames, Fn fn)
+{
+    QByteArray raw(qsizetype(rows) * cols * frames * 8, 0);
+    double* d = reinterpret_cast<double*>(raw.data());
+    for (int z = 0; z < frames; ++z)
+        for (int c = 0; c < cols; ++c)
+            for (int r = 0; r < rows; ++r)
+                *d++ = fn(r, c, z);
+    return ImageStack(rows, cols, frames, ElementType::Double, raw);
+}
+
 } // namespace
 
 class TestCore : public QObject {
     Q_OBJECT
 
 private slots:
+    void masterFrames()
+    {
+        // 9 frames around 100, with a cosmic ray in one frame of one pixel.
+        const ImageStack s = makeStack(5, 7, 9, [](int r, int c, int z) {
+            return r == 2 && c == 3 && z == 4 ? 5000.0 : 100.0 + 10 * r + c + (z % 3 - 1);
+        });
+        const Image2D mean = calibration::masterFrame(s, calibration::MasterMethod::Mean);
+        const Image2D clipped = calibration::masterFrame(s, calibration::MasterMethod::ClippedMean);
+        const Image2D median = calibration::masterFrame(s, calibration::MasterMethod::Median);
+        QCOMPARE(mean.width(), 7);
+        QVERIFY(mean.at(3, 2) > 600.0);
+        QVERIFY(std::abs(clipped.at(3, 2) - 123.0) < 0.2);
+        QVERIFY(std::abs(median.at(3, 2) - 123.0) < 1.01);
+        QCOMPARE(clipped.at(6, 4), 146.0);
+        QCOMPARE(median.at(6, 4), 146.0);
+        QCOMPARE(calibration::maxOverFrames(s).at(3, 2), 5000.0);
+        // Constant pixels, and stacks too small to judge outliers.
+        const ImageStack flat = makeStack(3, 3, 2, [](int, int, int z) { return z ? 30.0 : 10.0; });
+        QCOMPARE(calibration::masterFrame(flat, calibration::MasterMethod::ClippedMean).at(1, 1), 20.0);
+    }
+
+    void fullCalibration()
+    {
+        // A scene seen through uneven sensitivity (vignetting and pixel
+        // differences), with an offset pattern, a hot and a dead pixel and
+        // clipping at 4095. The correct result is the scene × mean sensitivity.
+        const int rows = 40, cols = 50;
+        const auto sensitivity = [=](int r, int c) {
+            if (r == 10 && c == 20)
+                return 0.0;  // dead
+            const double x = (c - 25) / 50.0, y = (r - 20) / 40.0;
+            return (1.0 - 0.8 * (x * x + y * y)) * (1.0 + 0.02 * ((r * 7 + c * 3) % 5 - 2));
+        };
+        const auto offset = [](int r, int c) { return 64.0 + (r + c) % 3 + (r == 30 && c == 5 ? 900.0 : 0.0); };
+        const auto scene = [](int, int c) { return c < 45 ? 1000.0 + 20.0 * c : 9000.0; };
+        const auto clip = [](double v) { return std::min(std::round(v), 4095.0); };
+        calibration::Input in;
+        in.settings.enabled = true;
+        in.light = makeStack(rows, cols, 3, [&](int r, int c, int) { return clip(scene(r, c) * sensitivity(r, c) + offset(r, c)); });
+        in.dark = makeStack(rows, cols, 5, [&](int r, int c, int) { return offset(r, c); });
+        in.flat = makeStack(rows, cols, 5, [&](int r, int c, int) { return 3000.0 * sensitivity(r, c) + 10.0; });
+        in.flatDark = makeStack(rows, cols, 5, [&](int, int, int) { return 10.0; });
+        in.defectMap = Image2D(cols, rows, 0.0);
+        in.defectMap.data()[35 * cols + 8] = 1.0;
+
+        const calibration::Prepared p = calibration::prepare(in);
+        QVERIFY2(p.problems.isEmpty(), qPrintable(p.problems.join('\n')));
+        QCOMPARE(p.maps.saturation, 4095.0);
+        QCOMPARE(p.maps.defectCount, qint64(3));  // dead, hot, and the one in the map
+        const calibration::CalibratedStack stack{in.light, p.dark, p.maps};
+        const Image2D image = stack.frame(1);
+        double mean = 0.0;
+        int n = 0;
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < cols; ++c)
+                if (sensitivity(r, c) > 0.0) {
+                    mean += sensitivity(r, c);
+                    ++n;
+                }
+        mean /= n;
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < cols; ++c) {
+                if (c >= 45) {
+                    QVERIFY(std::isnan(image.at(c, r)));
+                    continue;
+                }
+                const double error = std::abs(image.at(c, r) / (scene(r, c) * mean) - 1.0);
+                QVERIFY2(error < 0.002, qPrintable(QStringLiteral("row %1 column %2: %3").arg(r).arg(c).arg(image.at(c, r))));
+            }
+        QVERIFY(stack.frame(3).isNull() && stack.frame(-1).isNull());
+
+        // One saturated frame spoils a mean.
+        const Image2D light(4, 1, 100.0), dark(4, 1, 10.0);
+        Image2D top(4, 1, 120.0);
+        top.data()[2] = 255.0;
+        calibration::Maps maps;
+        maps.saturation = 255.0;
+        const Image2D m = calibration::calibrate(light, dark, maps, top);
+        QVERIFY(m.at(1, 0) == 90.0 && std::isnan(m.at(2, 0)));
+        // Nothing to correct with: light − dark, the same as in the panels.
+        const Image2D plain = calibration::calibrate(light, dark, {});
+        QVERIFY(plain.at(2, 0) == 90.0);
+
+        // What does not fit is left out, with a reason.
+        in.flat = makeStack(3, 3, 1, [](int, int, int) { return 1.0; });
+        in.defectMap = Image2D(3, 3, 1.0);
+        const calibration::Prepared q = calibration::prepare(in);
+        QCOMPARE(q.problems.size(), 2);
+        QVERIFY(q.maps.gain.isNull());
+        // Flat frames that are as dark as their dark frames.
+        QVERIFY(!calibration::flatGain(Image2D(4, 4, 10.0), Image2D(4, 4, 10.0)).error.isEmpty());
+    }
+
+    void saturationLevel()
+    {
+        const auto topped = [](double top) {
+            return makeStack(8, 8, 1, [top](int r, int c, int) { return r == 0 ? top : 10.0 * r + c; });
+        };
+        QCOMPARE(calibration::detectSaturation(topped(255.0)), 255.0);
+        QCOMPARE(calibration::detectSaturation(topped(16383.0)), 16383.0);
+        QCOMPARE(calibration::detectSaturation(topped(65532.0)), 65532.0);
+        QCOMPARE(calibration::detectSaturation(topped(3000.0)), 0.0);
+        QCOMPARE(calibration::detectSaturation(topped(100.0)), 0.0);
+    }
+
+    void calibratedNoiseWithGain()
+    {
+        const ImageStack s = makeStack(6, 6, 4, [](int, int, int z) { return 100.0 + (z % 2 ? 3.0 : -3.0); });
+        QCOMPARE(calibration::calibratedNoise(s, {}), 3.0);
+        QCOMPARE(calibration::calibratedNoise(s, {}), processing::calculateImageNoise(s));
+        calibration::Maps maps;
+        maps.gain = Image2D(6, 6, 2.0);
+        QCOMPARE(calibration::calibratedNoise(s, maps), 6.0);
+    }
+
     void readsCompressedUint16()
     {
         const MatVariable v = onlyStack(fixture("light_small.mat"));

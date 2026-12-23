@@ -3,6 +3,7 @@
 #include "core/Isp.h"
 
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QVector>
 
 class QCheckBox;
@@ -49,7 +50,9 @@ public:
     void setAbCompare(bool on);  // emits abCompareChanged if it changes
 
     // What the last run did (isp::Result::notes) and how long it took.
-    void setResult(const QStringList& notes, double milliseconds);
+    // `windowLow`, `windowHigh`: the input window that tone mapping used; it
+    // is taken over when the user switches from an automatic to a fixed one.
+    void setResult(const QStringList& notes, double milliseconds, double windowLow = 0.0, double windowHigh = 0.0);
     void setBusy(bool busy);
 
     isp::StageId selectedStage() const { return m_selected; }
@@ -63,21 +66,51 @@ public:
     void resetStage(isp::StageId id);
     void resetAll();
 
+    // The settings as a file (JSON) or on the clipboard, to use them in
+    // another panel, another session or later. Loading and pasting count as
+    // one step for undo. False, with a reason, if it did not work.
+    bool saveSettings(const QString& path, QString* error);
+    bool loadSettings(const QString& path, QString* error);
+    void copySettings() const;
+    bool pasteSettings(QString* error);
+
+    // Every change of the settings can be undone; dragging one slider counts
+    // as one change.
+    bool canUndo() const { return !m_undo.isEmpty(); }
+    bool canRedo() const { return !m_redo.isEmpty(); }
+    void undo();
+    void redo();
+
 signals:
     void pipelineChanged(const iat::isp::Pipeline& pipeline);
     void showOriginalChanged(bool on);
     void abCompareChanged(bool on);
 
 private:
+    void saveSettingsDialog();
+    void loadSettingsDialog();
+    bool useSettings(const QByteArray& json, QString* error);
     void rebuildEditor();
     void updateNodes();
     void updateStatus();
-    void changed();
+    // Reports m_pipeline and records the step for undo. `paramId`: the
+    // parameter being changed, whose changes in quick succession are one step.
+    void changed(const char* paramId = nullptr);
+    void goTo(const isp::Pipeline& pipeline);  // for undo() and redo()
+    void updateUndoButtons();
 
     isp::Pipeline m_pipeline;
+    isp::Pipeline m_recorded;  // m_pipeline after the last recorded step
+    QVector<isp::Pipeline> m_undo;
+    QVector<isp::Pipeline> m_redo;
+    const char* m_lastParam = nullptr;
+    isp::StageId m_lastStage = isp::StageId::ToneMap;
+    QElapsedTimer m_lastChange;
     isp::StageId m_selected = isp::StageId::ToneMap;
     QStringList m_notes;
     double m_milliseconds = -1.0;
+    double m_windowLow = 0.0;
+    double m_windowHigh = 0.0;
     bool m_busy = false;
 
     QVector<StageNode*> m_nodes;
@@ -95,6 +128,8 @@ private:
     QLabel* m_status = nullptr;
     QToolButton* m_presetButton = nullptr;
     QPushButton* m_resetStageButton = nullptr;
+    QPushButton* m_undoButton = nullptr;
+    QPushButton* m_redoButton = nullptr;
     QCheckBox* m_originalCheck = nullptr;
     QCheckBox* m_abCheck = nullptr;
 };

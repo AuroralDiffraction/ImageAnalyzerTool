@@ -102,6 +102,18 @@ MeanStd calculateImageStats(const Image2D& image)
     return meanAndStd(n, [p](qsizetype i) { return p[i]; });
 }
 
+MeanStd calculateFiniteImageStats(const Image2D& image)
+{
+    std::vector<double> v;
+    v.reserve(std::size_t(image.pixelCount()));
+    for (qsizetype i = 0; i < image.pixelCount(); ++i)
+        if (std::isfinite(image.constData()[i]))
+            v.push_back(image.constData()[i]);
+    if (v.empty())
+        return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+    return meanAndStd(qsizetype(v.size()), [&v](qsizetype i) { return v[std::size_t(i)]; });
+}
+
 MeanStd calculateImageStats(const ImageStack& stack)
 {
     constexpr double nan = std::numeric_limits<double>::quiet_NaN();

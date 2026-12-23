@@ -25,6 +25,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QSignalBlocker>
@@ -39,6 +40,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <tuple>
 
 namespace iat {
@@ -86,20 +88,20 @@ QString placeholderFor(PanelRole role, bool single = false)
         return QObject::tr("Drop an image here:\n"
                            "a .mat file with an X × Y array or an X × Y × Z array (Z frames),\n"
                            "or one or more TIFF, PNG or JPG images (one frame each)\n\n"
-                           "or click Load…");
+                           "or click here to choose files (Ctrl+L)");
     switch (role) {
     case PanelRole::Light:
         return QObject::tr("Drop light frames here:\n"
                            "a .mat file with an X × Y × Z array (Z frames),\n"
                            "or one or more TIFF, PNG or JPG images (one frame each)\n\n"
-                           "or click Load…");
+                           "or click here to choose files (Ctrl+L)");
     case PanelRole::Dark:
         return QObject::tr("Drop dark frames here:\n"
                            "a .mat file with an X × Y × Z array (Z frames),\n"
                            "or one or more TIFF, PNG or JPG images (one frame each)\n\n"
                            "In Mean mode, the pixel-by-pixel mean over all frames\n"
                            "becomes the dark frame.\n\n"
-                           "or click Load…");
+                           "or click here to choose files (Ctrl+D)");
     case PanelRole::Calibrated:
         return QObject::tr("Load light frames and dark frames.\n\n"
                            "This panel then shows\n"
@@ -186,12 +188,38 @@ private:
     QColor m_color;
 };
 
-// The "drop files here" text, in a dashed frame.
+// The "drop files here" text, in a dashed frame. With onClick set, a click
+// anywhere in it does the same as the Load… button.
 class DropZone : public QLabel {
 public:
-    DropZone(const QString& text, QWidget* parent) : QLabel(text, parent) { setContentsMargins(18, 18, 18, 18); }
+    DropZone(const QString& text, QWidget* parent) : QLabel(text, parent) { setContentsMargins(18, 8, 18, 8); }
+
+    void setOnClick(std::function<void()> onClick)
+    {
+        m_onClick = std::move(onClick);
+        if (m_onClick)
+            setCursor(Qt::PointingHandCursor);
+        else
+            unsetCursor();
+    }
 
 protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        m_pressed = m_onClick && event->button() == Qt::LeftButton;
+        event->setAccepted(m_pressed);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        const bool clicked = m_pressed && m_onClick && event->button() == Qt::LeftButton && rect().contains(event->pos());
+        m_pressed = false;
+        if (clicked) {
+            const std::function<void()> action = m_onClick;  // loading replaces it
+            action();
+        }
+    }
+
     void paintEvent(QPaintEvent* event) override
     {
         {
@@ -203,6 +231,10 @@ protected:
         }
         QLabel::paintEvent(event);
     }
+
+private:
+    std::function<void()> m_onClick;
+    bool m_pressed = false;
 };
 
 QLabel* sectionTitle(const QString& text, QWidget* parent)
@@ -273,6 +305,15 @@ ImagePanel::ImagePanel(PanelRole role, QWidget* parent)
         header->addWidget(m_autoOffButton);
     }
     header->addStretch(1);
+    if (role == PanelRole::Calibrated) {
+        m_calibrationButton = new QToolButton(this);
+        m_calibrationButton->setObjectName(QStringLiteral("calibrationButton"));
+        m_calibrationButton->setText(tr("Calibration…"));
+        m_calibrationButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        connect(m_calibrationButton, &QToolButton::clicked, this, &ImagePanel::calibrationRequested);
+        header->addWidget(m_calibrationButton);
+        setCalibrationActive(false);
+    }
     if (role != PanelRole::Calibrated) {
         // Single frame / Mean toggle: two buttons that work as one switch.
         auto makeModeButton = [this](const QString& text) {
@@ -351,11 +392,12 @@ ImagePanel::ImagePanel(PanelRole role, QWidget* parent)
     m_placeholder->setObjectName(QStringLiteral("dropZone"));
     m_placeholder->setAlignment(Qt::AlignCenter);
     m_placeholder->setWordWrap(true);
+    updateDropZone();
     mute(m_placeholder);
     m_view = new ImageView(this);
     m_stack->addWidget(m_placeholder);
     m_stack->addWidget(m_view);
-    m_stack->setMinimumHeight(200);
+    m_stack->setMinimumHeight(130);  // low enough for the whole panel to fit a 1280 × 720 screen
     layout->addWidget(m_stack, 1);
 
     // Frame selector: Frame [◀] ----slider---- [▶] [ n ] of N
@@ -496,6 +538,10 @@ ImagePanel::ImagePanel(PanelRole role, QWidget* parent)
         auto* menu = new QMenu(m_saveMatButton);
         menu->addAction(tr("Image on display…"), this, [this] { emit exportRequested(ExportKind::FrameMat); });
         menu->addAction(tr("All frames…"), this, [this] { emit exportRequested(ExportKind::StackMat); });
+        QAction* processed = menu->addAction(tr("All frames, processed…"), this,
+                                             [this] { emit exportRequested(ExportKind::ProcessedStackMat); });
+        processed->setObjectName(QStringLiteral("exportProcessed"));
+        connect(menu, &QMenu::aboutToShow, this, [this, processed] { processed->setEnabled(m_pipeline.isActive()); });
         m_saveMatButton->setMenu(menu);
         // A button with its own arrow part, so the arrow has room next to
         // the text; clicking the text opens the menu too.
@@ -607,7 +653,7 @@ void ImagePanel::display(const Image2D& image, bool resetContrast, bool displayR
     m_image = image;
     m_displayReferred = displayReferred;
     m_stats = image.computeStats();
-    m_meanStd = processing::calculateImageStats(image);
+    m_meanStd = m_omitNaN ? processing::calculateFiniteImageStats(image) : processing::calculateImageStats(image);
     if (!m_stats.isValid()) {
         const QString msg = tr("The image has no finite values (all NaN or Inf).");
         showPlaceholder(msg);
@@ -683,11 +729,21 @@ void ImagePanel::showPlaceholder(const QString& text)
     clearNoise();
     m_view->clearImage();
     m_placeholder->setText(text.isEmpty() ? m_defaultPlaceholder : text);
+    updateDropZone();
     m_stack->setCurrentWidget(m_placeholder);
     m_histogram->clear();
     setControlsEnabled(false);
     updateStatsLabel();
     showPixel(-1, -1);
+}
+
+void ImagePanel::updateDropZone()
+{
+    // Not while a file is read, and not in the calibrated panel, whose text
+    // asks for files for the other two.
+    const bool clickable = m_role != PanelRole::Calibrated && m_placeholder->text() == m_defaultPlaceholder;
+    static_cast<DropZone*>(m_placeholder)
+        ->setOnClick(clickable ? std::function<void()>([this] { emit loadRequested(); }) : std::function<void()>());
 }
 
 void ImagePanel::showBusy(const QString& text)
@@ -739,7 +795,22 @@ void ImagePanel::setAutoCalibrationOff(bool off)
     m_autoOff = off;
     if (m_autoOffButton)
         m_autoOffButton->setVisible(off);
+    if (m_calibrationButton)
+        m_calibrationButton->setVisible(!off);  // nothing to correct in a finished image
     updateStatTooltips();
+}
+
+void ImagePanel::setCalibrationActive(bool on)
+{
+    if (!m_calibrationButton)
+        return;
+    m_omitNaN = on;
+    QFont f = font();
+    f.setBold(on);
+    m_calibrationButton->setFont(f);
+    const QString tip = tr("Flat field, defect map and saturation: corrections beyond light − dark,\n"
+                           "with the extra frames and maps they need.");
+    m_calibrationButton->setToolTip(tip + QStringLiteral("\n\n") + (on ? tr("In use.") : tr("Not in use: light − dark.")));
 }
 
 void ImagePanel::updateFrameControls()
@@ -1118,6 +1189,13 @@ void ImagePanel::reprocess()
     display(m_raw, reset, false);
 }
 
+void ImagePanel::setProcessingContext(const isp::Context& context, bool reprocess)
+{
+    m_context = context;
+    if (reprocess && processingActive() && !m_raw.isNull())
+        startProcessing(false);
+}
+
 void ImagePanel::startProcessing(bool resetContrast)
 {
     ++m_processGeneration;
@@ -1148,9 +1226,10 @@ void ImagePanel::launchProcessing()
     setProcessBusy(true);
     const Image2D input = m_raw;
     const isp::Pipeline pipeline = m_pipeline;
-    m_processWatcher->setFuture(QtConcurrent::run([input, pipeline]() -> isp::Result {
+    const isp::Context context = m_context;
+    m_processWatcher->setFuture(QtConcurrent::run([input, pipeline, context]() -> isp::Result {
         try {
-            return isp::run(input, pipeline);
+            return isp::run(input, pipeline, context);
         } catch (const std::exception&) {  // out of memory on a very large image
             return isp::Result();
         }
@@ -1182,7 +1261,7 @@ void ImagePanel::onProcessingFinished()
             m_shownRaw = m_runningRaw;
             display(result.image, reset, result.displayReferred);
             if (m_pipelineDialog && newest)
-                m_pipelineDialog->setResult(result.notes, result.milliseconds);
+                m_pipelineDialog->setResult(result.notes, result.milliseconds, result.windowLow, result.windowHigh);
         }
     }
     m_runningRaw = Image2D();
@@ -1351,12 +1430,15 @@ void ImagePanel::showContextMenu(const QPoint& globalPos)
     menu.addAction(tr("Save image as PNG…"), this, [this] { emit exportRequested(ExportKind::ImagePng); });
     menu.addAction(tr("Save image on display as .mat…"), this, [this] { emit exportRequested(ExportKind::FrameMat); });
     menu.addAction(tr("Save all frames as .mat…"), this, [this] { emit exportRequested(ExportKind::StackMat); });
+    QAction* processed = menu.addAction(tr("Save all frames, processed, as .mat…"), this,
+                                        [this] { emit exportRequested(ExportKind::ProcessedStackMat); });
     menu.addSeparator();
     menu.addAction(tr("Fit to window"), m_view, &ImageView::fitToWindowByUser);
 
     const bool enabled = hasImage();
     for (QAction* a : menu.actions())
         a->setEnabled(enabled);
+    processed->setEnabled(enabled && m_pipeline.isActive());
     menu.addSeparator();
     menu.addAction(tr("Image processing…"), this, &ImagePanel::openPipelineDialog);
     menu.exec(globalPos);

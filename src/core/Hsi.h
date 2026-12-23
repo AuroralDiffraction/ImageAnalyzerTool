@@ -88,13 +88,22 @@ public:
     QString units = QStringLiteral("DN");
     // What was done to the data, one step per entry (English; stored in exports).
     QStringList history;
+    // Signal of a white object (reflectance 1) in every band before the data
+    // was divided by a white reference frame, in relative units: how strongly
+    // each channel sees white. The spectral correction needs it to mix
+    // channels that were each scaled to white = 1. Empty if not known.
+    QVector<double> whiteLevel;
+    // Covariance of the pixel noise between the bands (B × B), measured by
+    // extract() before any interpolation, which hides noise from an estimate
+    // made afterwards. Empty if not known (MNF then measures it itself).
+    QVector<double> noiseCovariance;
 
     bool hasWavelengths() const { return wavelengths.size() == m_bands && m_bands > 0; }
     // "Band 5" or "Band 5 (514 nm)"
     QString bandLabel(int b) const;
     // The band whose centre is closest to `nm`, or -1 without wavelengths.
     int nearestBand(double nm) const;
-    // Same metadata (wavelengths, units, history), other size.
+    // Same metadata (wavelengths, units, history, white level), other size.
     Cube withSameMetadata(int rows, int cols) const;
 
 private:
@@ -143,11 +152,20 @@ struct ExtractResult {
 // Raw mosaic (rows × cols, any size ≥ 4 × 4; cropped to a multiple of 4)
 // → cube with bands in channel order 1..16. If the largest value exceeds
 // 2^bitDepth − 1, the data is taken to be MSB-aligned in a 16-bit container
-// and shifted down.
+// and shifted down. Empty (NaN) pixels, such as dead pixels of the white
+// reference frame, are first filled from the nearest samples of the same
+// channel, so the interpolating methods do not spread them.
 ExtractResult extract(const Image2D& raw, const ExtractOptions& options);
 // 2^−(16 − bitDepth) if the image's largest value exceeds 2^bitDepth − 1
 // (MSB-aligned data), else 1: the scaling extract() applies.
 double msbScale(const Image2D& raw, int bitDepth);
+// One scale for several frames of the same sensor (scene, dark, white): a dim
+// frame does not show by itself that it is MSB-aligned.
+double msbScale(const QVector<Image2D>& frames, int bitDepth);
+// Fills non-finite pixels of a raw mosaic with the mean of the finite samples
+// of the same channel one super-pixel away (8 neighbours). Returns how many
+// were filled; pixels without a finite neighbour stay as they are.
+qint64 fillEmptyMosaicPixels(Image2D& mosaic);
 
 // ---------------------------------------------------------------------------
 // Processing. Each function returns a new cube and appends to its history.
@@ -162,12 +180,14 @@ Cube toReflectance(const Cube& cube, const QRect& whiteRef, double whiteReflecta
 Cube gaussianBlur(const Cube& cube, double sigma);
 // Guided filter (He et al.) of every band with the pseudo-panchromatic image
 // as the guide: smooths noise while keeping the edges of all bands in the
-// same place. `eps` is relative to the guide's variance.
+// same place. `eps` is relative to the guide's variance. Pixels that are
+// empty (NaN) in any band are left as they are and do not affect others.
 Cube guidedDenoise(const Cube& cube, int radius, double eps);
 // Minimum noise fraction (MNF) denoising, as in ENVI: the bands are
-// transformed into components ordered by signal-to-noise ratio (noise
-// estimated from differences of horizontally adjacent pixels), the
+// transformed into components ordered by signal-to-noise ratio, the
 // components after `keep` are set to zero, and the result transformed back.
+// The noise is cube.noiseCovariance if set, else it is estimated from
+// differences of horizontally adjacent pixels.
 Cube mnfDenoise(const Cube& cube, int keep);
 // Signal-to-noise ratio of every MNF component (descending), for choosing `keep`.
 QVector<double> mnfSnr(const Cube& cube);

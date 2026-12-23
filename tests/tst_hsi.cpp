@@ -141,6 +141,11 @@ private slots:
     void processChainOnSharedCube();
     void spectraCsv();
     void referenceFrames();
+    void deadWhitePixel();
+    void sharedMsbScale();
+    void noiseBeforeInterpolation();
+    void correctionOfReflectance();
+    void colourOfReflectance();
     void spectralCorrection();
     void correctionMatrixFile();
     void sensorProfile();
@@ -822,6 +827,148 @@ void TestHsi::referenceFrames()
     QVERIFY(std::isnan(applyReferenceFrames(raw, f).image.at(0, 0)));
     f.dark = Image2D(4, 4);
     QVERIFY(!applyReferenceFrames(raw, f).ok());
+}
+
+void TestHsi::deadWhitePixel()
+{
+    // One dead pixel in the white frame must not reach the rest of the cube.
+    Rng rng;
+    const int n = 64;
+    Image2D raw(n, n), white(n, n, 1000.0);
+    for (qsizetype i = 0; i < raw.pixelCount(); ++i)
+        raw.data()[i] = 500.0 + 5.0 * rng.gauss();
+    white.data()[20 * n + 21] = 0.0;
+    ReferenceFrames f;
+    f.white = white;
+    const FrameCorrection fc = applyReferenceFrames(raw, f);
+    QVERIFY(std::isnan(fc.image.at(21, 20)));
+    for (ExtractMethod m : {ExtractMethod::Subsample, ExtractMethod::Registered, ExtractMethod::Bilinear, ExtractMethod::Ppid}) {
+        ExtractOptions o;
+        o.bitDepth = 0;
+        o.method = m;
+        const ExtractResult r = extract(fc.image, o);
+        QVERIFY(r.ok());
+        const Cube g = guidedDenoise(r.cube, 2, 0.01);
+        for (float v : g.data())
+            QVERIFY(std::abs(v - 0.5f) < 0.05f);
+    }
+    // Empty pixels that could not be filled stay empty and stay alone.
+    Cube c = uniformCube(12, 12, QVector<double>(16, 3.0));
+    c.band(4)[5 * 12 + 5] = std::numeric_limits<float>::quiet_NaN();
+    const Cube g = guidedDenoise(c, 2, 0.01);
+    qint64 empty = 0;
+    for (float v : g.data())
+        if (std::isfinite(v))
+            QVERIFY(std::abs(v - 3.0f) < 1e-4f);
+        else
+            ++empty;
+    QCOMPARE(empty, qint64(1));
+    // Nor do they break the colour.
+    const SpectralResponse s = syntheticResponse();
+    QCOMPARE(rgbMatrix(c, xyzMatrix(s, 20.0, 0.05), ColourSettings(), s).size(), 48);
+}
+
+void TestHsi::sharedMsbScale()
+{
+    // 14-bit data in the upper bits of 16: only the scene shows it.
+    const Image2D scene(8, 8, 8000.0 * 4), dark(8, 8, 64.0 * 4);
+    QCOMPARE(msbScale(dark, 14), 1.0);
+    QCOMPARE(msbScale(QVector<Image2D>{scene, dark, Image2D()}, 14), 0.25);
+    QCOMPARE(msbScale(QVector<Image2D>{dark, dark}, 14), 1.0);
+}
+
+void TestHsi::noiseBeforeInterpolation()
+{
+    // White noise, σ = 20: the noise that goes with each cube is that of its pixels.
+    Rng rng;
+    const int n = 256;
+    Image2D raw(n, n);
+    for (qsizetype i = 0; i < raw.pixelCount(); ++i)
+        raw.data()[i] = 1000.0 + 20.0 * rng.gauss();
+    for (ExtractMethod m : {ExtractMethod::Subsample, ExtractMethod::Registered, ExtractMethod::Bilinear, ExtractMethod::Ppid}) {
+        ExtractOptions o;
+        o.bitDepth = 0;
+        o.method = m;
+        const Cube c = extract(raw, o).cube;
+        QCOMPARE(c.noiseCovariance.size(), 256);
+        double stated = 0.0, real = 0.0;
+        for (int b = 0; b < 16; ++b) {
+            stated += c.noiseCovariance[b * 17] / 16.0;
+            for (qsizetype i = 0; i < c.planeSize(); ++i)
+                real += std::pow(c.band(b)[i] - 1000.0, 2.0) / double(c.data().size());
+        }
+        QVERIFY2(std::abs(std::sqrt(stated / real) - 1.0) < 0.12,
+                 qPrintable(QStringLiteral("%1: %2 stated, %3 real").arg(methodName(m)).arg(std::sqrt(stated)).arg(std::sqrt(real))));
+        // Pure noise: no component stands out, whatever the extraction.
+        QVERIFY(mnfSnr(c).first() < 1.5);
+    }
+}
+
+void TestHsi::correctionOfReflectance()
+{
+    // Channels of very different strength, as on a real sensor.
+    SpectralResponse r = syntheticResponse();
+    for (int b = 0; b < 16; ++b)
+        for (double& q : r.qe[b])
+            q = q * (0.15 + 0.85 * ((b * 7) % 16) / 15.0) + 0.02;
+    const QVector<double> white = sense(r, [](double l) { return 0.5 + (l - 450.0) / 400.0; });
+    const QVector<double> scene = sense(r, [](double l) { return (0.5 + (l - 450.0) / 400.0) * (l > 550.0 ? 0.8 : 0.3); });
+    Cube cube(2, 2, 16);
+    for (int b = 0; b < 16; ++b) {
+        cube.band(b)[0] = cube.band(b)[1] = 1.0f;  // white
+        cube.band(b)[2] = cube.band(b)[3] = float(scene[b] / white[b]);
+    }
+    cube.units = QStringLiteral("reflectance");
+    cube.whiteLevel = white;
+    const SpectralCorrection c = computeCorrection(r, 0.0, 1e-3);
+    const Cube out = applyCorrection(cube, c);
+    for (int b = 0; b < 16; ++b) {
+        QVERIFY2(std::abs(out.band(b)[0] - 1.0f) < 1e-4f, qPrintable(QStringLiteral("band %1: %2").arg(b).arg(out.band(b)[0])));
+        // The same as correcting the signals and then dividing by the white.
+        double s = 0.0, w = 0.0;
+        for (int i = 0; i < 16; ++i) {
+            s += c.matrix[b * 16 + i] * scene[i];
+            w += c.matrix[b * 16 + i] * white[i];
+        }
+        QVERIFY(std::abs(out.band(b)[2] - s / w) < 1e-3);
+    }
+    // A matrix whose rows already sum to 1 is used as it is.
+    SpectralCorrection unit;
+    unit.inBands = unit.outBands = 16;
+    unit.matrix = QVector<double>(256, 0.0);
+    for (int b = 0; b < 16; ++b) {
+        unit.matrix[b * 17] = 1.2;
+        unit.matrix[b * 16 + (b + 1) % 16] = -0.2;
+    }
+    QVERIFY(std::abs(applyCorrection(cube, unit).band(3)[2] - (1.2 * cube.band(3)[2] - 0.2 * cube.band(4)[2])) < 1e-5);
+}
+
+void TestHsi::colourOfReflectance()
+{
+    // The same scene as signals and as reflectance gives the same colours.
+    SpectralResponse r = syntheticResponse();
+    for (int b = 0; b < 16; ++b)
+        for (double& q : r.qe[b])
+            q *= 0.3 + 0.7 * ((b * 7) % 16) / 15.0;
+    const QVector<double> flat = sense(r, [](double) { return 1.0; });
+    const QVector<double> red = sense(r, [](double l) { return l > 590.0 ? 1.0 : 0.05; });
+    Cube dn(4, 8, 16);
+    for (int b = 0; b < 16; ++b)
+        for (int i = 0; i < 32; ++i)
+            dn.band(b)[i] = float(i % 8 < 4 ? red[b] : flat[b]);
+    Cube refl = dn;
+    for (int b = 0; b < 16; ++b)
+        for (int i = 0; i < 32; ++i)
+            refl.band(b)[i] /= float(flat[b]);
+    refl.units = QStringLiteral("reflectance");
+    const QVector<double> M = xyzMatrix(r, 20.0, 0.05);
+    for (WhiteBalance wb : {WhiteBalance::GrayWorld, WhiteBalance::Flat}) {
+        ColourSettings cs;
+        cs.whiteBalance = wb;
+        const QColor a = renderRgb(dn, rgbMatrix(dn, M, cs, r), 99.0).pixelColor(1, 1);
+        const QColor b = renderRgb(refl, rgbMatrix(refl, M, cs, r), 99.0).pixelColor(1, 1);
+        QVERIFY(std::abs(a.red() - b.red()) <= 1 && std::abs(a.green() - b.green()) <= 1 && std::abs(a.blue() - b.blue()) <= 1);
+    }
 }
 
 void TestHsi::spectralCorrection()

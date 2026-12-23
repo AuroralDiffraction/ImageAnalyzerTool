@@ -1,8 +1,13 @@
 #include "ui/PipelineDialog.h"
 
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
+#include <QDir>
 #include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
@@ -11,13 +16,17 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QToolButton>
@@ -32,6 +41,8 @@ namespace {
 
 constexpr int kNodeHeight = 96;
 constexpr int kSliderSteps = 1000;
+constexpr int kMaxUndo = 100;
+constexpr int kSameStepMs = 1000;  // a slider moved again within this time: the same undo step
 
 // Width of a node: its box must hold the longest word of any stage name
 // next to the on / off switch, whatever the font and language.
@@ -414,7 +425,7 @@ PipelineDialog::PipelineDialog(QWidget* parent)
     m_presetButton = new QToolButton(this);
     m_presetButton->setObjectName(QStringLiteral("presetButton"));
     m_presetButton->setText(tr("Presets"));
-    m_presetButton->setToolTip(tr("Ready-made settings for common situations. A preset replaces all settings."));
+    m_presetButton->setToolTip(tr("Ready-made settings for common situations. A preset replaces all settings (Undo brings them back)."));
     m_presetButton->setPopupMode(QToolButton::MenuButtonPopup);  // the arrow gets its own part of the button
     connect(m_presetButton, &QToolButton::clicked, m_presetButton, &QToolButton::showMenu);
     {
@@ -429,6 +440,26 @@ PipelineDialog::PipelineDialog(QWidget* parent)
         m_presetButton->setMenu(menu);
     }
     bottom->addWidget(m_presetButton);
+    auto* settingsButton = new QToolButton(this);
+    settingsButton->setObjectName(QStringLiteral("pipelineSettings"));
+    settingsButton->setText(tr("Settings"));
+    settingsButton->setToolTip(tr("Save these settings, or use saved ones: in another panel, another session or later"));
+    settingsButton->setPopupMode(QToolButton::MenuButtonPopup);
+    connect(settingsButton, &QToolButton::clicked, settingsButton, &QToolButton::showMenu);
+    {
+        auto* menu = new QMenu(settingsButton);
+        menu->addAction(tr("Save to a file…"), this, &PipelineDialog::saveSettingsDialog);
+        menu->addAction(tr("Load from a file…"), this, &PipelineDialog::loadSettingsDialog);
+        menu->addSeparator();
+        menu->addAction(tr("Copy settings"), this, &PipelineDialog::copySettings);
+        menu->addAction(tr("Paste settings"), this, [this] {
+            QString error;
+            if (!pasteSettings(&error))
+                QMessageBox::information(this, tr("Paste settings"), error);
+        });
+        settingsButton->setMenu(menu);
+    }
+    bottom->addWidget(settingsButton);
     m_resetStageButton = new QPushButton(tr("Reset stage"), this);
     m_resetStageButton->setAutoDefault(false);
     m_resetStageButton->setToolTip(tr("Default settings for the selected stage, and bypass it"));
@@ -439,6 +470,22 @@ PipelineDialog::PipelineDialog(QWidget* parent)
     resetAll->setToolTip(tr("Default settings for every stage, all bypassed: the image is shown unprocessed"));
     connect(resetAll, &QPushButton::clicked, this, &PipelineDialog::resetAll);
     bottom->addWidget(resetAll);
+    bottom->addSpacing(8);
+    m_undoButton = new QPushButton(tr("Undo"), this);
+    m_undoButton->setObjectName(QStringLiteral("pipelineUndo"));
+    m_undoButton->setToolTip(tr("Undo the last change of the settings, presets and resets included (Ctrl+Z)"));
+    connect(m_undoButton, &QPushButton::clicked, this, &PipelineDialog::undo);
+    connect(new QShortcut(QKeySequence::Undo, this), &QShortcut::activated, this, &PipelineDialog::undo);
+    m_redoButton = new QPushButton(tr("Redo"), this);
+    m_redoButton->setObjectName(QStringLiteral("pipelineRedo"));
+    m_redoButton->setToolTip(tr("Make the change that was undone again (Ctrl+Y)"));
+    connect(m_redoButton, &QPushButton::clicked, this, &PipelineDialog::redo);
+    connect(new QShortcut(QKeySequence::Redo, this), &QShortcut::activated, this, &PipelineDialog::redo);
+    for (QPushButton* b : {m_undoButton, m_redoButton}) {
+        b->setAutoDefault(false);
+        bottom->addWidget(b);
+    }
+    updateUndoButtons();
     bottom->addSpacing(12);
     m_status = new QLabel(this);
     m_status->setObjectName(QStringLiteral("pipelineStatus"));
@@ -486,7 +533,13 @@ void PipelineDialog::setPipeline(const isp::Pipeline& pipeline)
 {
     if (pipeline == m_pipeline)
         return;
+    // Set from outside: the starting point for undo from now on.
     m_pipeline = pipeline;
+    m_recorded = pipeline;
+    m_undo.clear();
+    m_redo.clear();
+    m_lastParam = nullptr;
+    updateUndoButtons();
     m_notes.clear();
     rebuildEditor();
     updateNodes();
@@ -501,8 +554,10 @@ bool PipelineDialog::abCompare() const { return m_abCheck->isChecked(); }
 
 void PipelineDialog::setAbCompare(bool on) { m_abCheck->setChecked(on); }
 
-void PipelineDialog::setResult(const QStringList& notes, double milliseconds)
+void PipelineDialog::setResult(const QStringList& notes, double milliseconds, double windowLow, double windowHigh)
 {
+    m_windowLow = windowLow;
+    m_windowHigh = windowHigh;
     m_notes = notes;
     m_milliseconds = milliseconds;
     const int i = isp::stageIndex(m_selected);
@@ -559,9 +614,15 @@ void PipelineDialog::setStageValue(isp::StageId id, const char* paramId, double 
     const double before = m_pipeline.value(id, paramId);
     if (!m_pipeline.setValue(id, paramId, value) || m_pipeline.value(id, paramId) == before)
         return;
+    if (qstrcmp(paramId, "window") == 0 && m_pipeline.value(id, paramId) == 1.0 && m_windowHigh > m_windowLow) {
+        // From automatic to fixed: start from the window on display, so the
+        // picture stays as it is.
+        m_pipeline.setValue(id, "win_black", m_windowLow);
+        m_pipeline.setValue(id, "win_white", m_windowHigh);
+    }
     if (id == m_selected)
         rebuildEditor();
-    changed();
+    changed(paramId);
 }
 
 void PipelineDialog::applyPreset(const char* presetId)
@@ -595,8 +656,146 @@ void PipelineDialog::resetAll()
     changed();
 }
 
-void PipelineDialog::changed()
+void PipelineDialog::undo()
 {
+    if (m_undo.isEmpty())
+        return;
+    m_redo.append(m_pipeline);
+    goTo(m_undo.takeLast());
+}
+
+void PipelineDialog::redo()
+{
+    if (m_redo.isEmpty())
+        return;
+    m_undo.append(m_pipeline);
+    goTo(m_redo.takeLast());
+}
+
+bool PipelineDialog::useSettings(const QByteArray& json, QString* error)
+{
+    isp::Pipeline p;
+    if (!isp::Pipeline::fromJson(json, &p, error))
+        return false;
+    if (p != m_pipeline) {
+        m_pipeline = p;
+        rebuildEditor();
+        changed();
+    }
+    return true;
+}
+
+bool PipelineDialog::saveSettings(const QString& path, QString* error)
+{
+    QSaveFile file(path);
+    const QByteArray json = m_pipeline.toJson();
+    if (file.open(QIODevice::WriteOnly) && file.write(json) == json.size() && file.commit())
+        return true;
+    if (error)
+        *error = file.errorString();
+    return false;
+}
+
+bool PipelineDialog::loadSettings(const QString& path, QString* error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    return useSettings(file.read(1 << 20), error);  // far more than any settings need
+}
+
+void PipelineDialog::copySettings() const
+{
+    QGuiApplication::clipboard()->setText(QString::fromUtf8(m_pipeline.toJson()));
+}
+
+bool PipelineDialog::pasteSettings(QString* error)
+{
+    QString reason;
+    if (useSettings(QGuiApplication::clipboard()->text().toUtf8(), &reason))
+        return true;
+    if (error)
+        *error = tr("The clipboard holds no image processing settings. Use “Copy settings” in another processing window first.");
+    return false;
+}
+
+void PipelineDialog::saveSettingsDialog()
+{
+    QSettings settings;
+    const QString dir = settings.value(QStringLiteral("lastPipelineDirectory"), QDir::homePath()).toString();
+    QString path = QFileDialog::getSaveFileName(this, tr("Save image processing settings"),
+                                                QDir(dir).filePath(QStringLiteral("processing.iatpipeline")),
+                                                tr("Image processing settings (*.iatpipeline)"));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(QLatin1String(".iatpipeline"), Qt::CaseInsensitive))
+        path += QStringLiteral(".iatpipeline");
+    settings.setValue(QStringLiteral("lastPipelineDirectory"), QFileInfo(path).absolutePath());
+    QString error;
+    if (!saveSettings(path, &error))
+        QMessageBox::warning(this, tr("Could not save"), QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path), error));
+}
+
+void PipelineDialog::loadSettingsDialog()
+{
+    QSettings settings;
+    const QString dir = settings.value(QStringLiteral("lastPipelineDirectory"), QDir::homePath()).toString();
+    const QString path = QFileDialog::getOpenFileName(this, tr("Load image processing settings"), dir,
+                                                      tr("Image processing settings (*.iatpipeline);;All files (*)"));
+    if (path.isEmpty())
+        return;
+    settings.setValue(QStringLiteral("lastPipelineDirectory"), QFileInfo(path).absolutePath());
+    QString error;
+    if (!loadSettings(path, &error))
+        QMessageBox::warning(this, tr("Could not load the settings"),
+                             QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path), error));
+}
+
+void PipelineDialog::goTo(const isp::Pipeline& pipeline)
+{
+    // Show a stage that changes, so it is clear what was undone.
+    if (pipeline.config(m_selected) == m_pipeline.config(m_selected)) {
+        for (const isp::StageSpec& spec : isp::stages()) {
+            if (pipeline.config(spec.id) != m_pipeline.config(spec.id)) {
+                m_selected = spec.id;
+                m_strip->ensureWidgetVisible(m_nodes[isp::stageIndex(spec.id)], 40, 0);
+                break;
+            }
+        }
+    }
+    m_pipeline = pipeline;
+    m_recorded = pipeline;
+    m_lastParam = nullptr;
+    rebuildEditor();
+    changed();
+}
+
+void PipelineDialog::updateUndoButtons()
+{
+    m_undoButton->setEnabled(canUndo());
+    m_redoButton->setEnabled(canRedo());
+}
+
+void PipelineDialog::changed(const char* paramId)
+{
+    if (m_pipeline != m_recorded) {
+        const bool sameStep = paramId && qstrcmp(paramId, m_lastParam) == 0 && m_selected == m_lastStage && m_lastChange.isValid()
+                              && m_lastChange.elapsed() < kSameStepMs;
+        if (!sameStep) {
+            m_undo.append(m_recorded);
+            if (m_undo.size() > kMaxUndo)
+                m_undo.removeFirst();
+        }
+        m_redo.clear();
+        m_recorded = m_pipeline;
+        m_lastParam = paramId;
+        m_lastStage = m_selected;
+        m_lastChange.start();
+    }
+    updateUndoButtons();
     updateNodes();
     updateStatus();
     emit pipelineChanged(m_pipeline);
@@ -676,6 +875,9 @@ void PipelineDialog::rebuildEditor()
             auto* label = new QLabel(isp::text(param.label), m_paramBox);
             m_paramGrid->addWidget(label, rowIndex, 0);
             const char* paramId = param.id;
+            // The black and white points of an automatic input window are not in use.
+            const bool unused = name.startsWith(QLatin1String("win_")) && m_pipeline.value(stageId, "window") == 0.0;
+            label->setEnabled(!unused);
 
             if (param.kind == isp::ParamKind::Choice) {
                 auto* combo = new QComboBox(m_paramBox);
@@ -685,8 +887,7 @@ void PipelineDialog::rebuildEditor()
                 combo->setCurrentIndex(int(std::lround(value)));
                 label->setBuddy(combo);
                 connect(combo, qOverload<int>(&QComboBox::activated), this, [this, stageId, paramId](int index) {
-                    if (m_pipeline.setValue(stageId, paramId, index))
-                        changed();
+                    setStageValue(stageId, paramId, index);
                 });
                 m_paramGrid->addWidget(combo, rowIndex, 1, Qt::AlignLeft);
             } else {
@@ -698,9 +899,11 @@ void PipelineDialog::rebuildEditor()
                     slider->setRange(0, kSliderSteps);
                 slider->setValue(toSlider(param, value));
                 slider->setMinimumWidth(240);
+                slider->setEnabled(!unused);
                 auto* spin = new QDoubleSpinBox(m_paramBox);
                 spin->setObjectName(QStringLiteral("value_") + name);
                 spin->setKeyboardTracking(false);
+                spin->setEnabled(!unused);
                 spin->setDecimals(decimalsFor(param));
                 spin->setRange(param.min, param.max);
                 spin->setSingleStep(param.logScale ? std::max(std::pow(10.0, -decimalsFor(param)), value / 10.0)
@@ -720,7 +923,7 @@ void PipelineDialog::rebuildEditor()
                         return;
                     const QSignalBlocker block(spin);
                     spin->setValue(m_pipeline.value(stageId, paramId));
-                    changed();
+                    changed(paramId);
                 });
                 connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
                         [this, stageId, paramId, ps, slider](double v) {
@@ -728,7 +931,7 @@ void PipelineDialog::rebuildEditor()
                                 return;
                             const QSignalBlocker block(slider);
                             slider->setValue(toSlider(*ps, m_pipeline.value(stageId, paramId)));
-                            changed();
+                            changed(paramId);
                         });
                 m_paramGrid->addWidget(slider, rowIndex, 1);
                 m_paramGrid->addWidget(spin, rowIndex, 2);

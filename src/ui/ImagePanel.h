@@ -41,6 +41,7 @@ enum class ExportKind {
     ImagePng,  // the image as displayed (current contrast), full resolution
     FrameMat,  // raw values of the image on display, plus Mean/Std/Noise
     StackMat,  // raw values of all frames of the stack behind the panel
+    ProcessedStackMat,  // all frames, each put through the panel's image processing
 };
 
 // One of the three panels in a session tab:
@@ -124,6 +125,9 @@ public:
     // Calibrated panel: shows or hides the red "Auto calibration off" indicator.
     void setAutoCalibrationOff(bool off);
     bool isAutoCalibrationOff() const { return m_autoOff; }
+    // Calibrated panel: marks the Calibration… button while corrections
+    // beyond light − dark are in use. Mean and Std then leave out NaN pixels.
+    void setCalibrationActive(bool on);
 
     // Temporal noise (calculateImageNoise) of the stack behind this panel.
     // It is computed in the background, so the panel can show "…" until the
@@ -143,6 +147,9 @@ public:
     // current image again (in the background) if the settings changed.
     const isp::Pipeline& pipeline() const { return m_pipeline; }
     void setPipeline(const isp::Pipeline& pipeline);
+    // What the pipeline should know about the image given to setImage() next.
+    // With `reprocess`, the image already here is processed again with it.
+    void setProcessingContext(const isp::Context& context, bool reprocess = false);
     // True if processing is on (a stage is enabled and "Show original" is off).
     bool processingActive() const { return m_pipeline.isActive() && !m_showOriginal; }
     // True if image() is a processed image.
@@ -196,6 +203,8 @@ signals:
     void frameModeChanged(iat::FrameMode mode);
     // The "Auto calibration off" indicator was clicked.
     void autoCalibrationRequested();
+    // The Calibration… button (calibrated panel) was clicked.
+    void calibrationRequested();
     void exportRequested(iat::ExportKind kind);
     // The pipeline started (true) or finished (false) working in the background.
     void processingChanged(bool busy);
@@ -241,6 +250,7 @@ private:
 
     // Image processing.
     isp::Pipeline m_pipeline;
+    isp::Context m_context;
     isp::Pipeline m_shownPipeline;     // the settings of the image on display (if m_processed)
     bool m_showOriginal = false;
     bool m_abCompare = false;          // A/B divider wanted (shown while m_processed)
@@ -284,8 +294,11 @@ private:
     QToolButton* m_meanButton = nullptr;
     QButtonGroup* m_modeGroup = nullptr;
     QToolButton* m_autoOffButton = nullptr;
+    QToolButton* m_calibrationButton = nullptr;
+    bool m_omitNaN = false;  // Mean and Std leave out marked (saturated) pixels
     QStackedWidget* m_stack = nullptr;
     QLabel* m_placeholder = nullptr;
+    void updateDropZone();  // clicking the empty panel opens the file dialog
     ImageView* m_view = nullptr;
     QWidget* m_frameBar = nullptr;
     QToolButton* m_prevButton = nullptr;

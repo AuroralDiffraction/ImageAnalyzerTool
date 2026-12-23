@@ -4,7 +4,7 @@
 <context>
     <name>QObject</name>
     <message>
-        <location filename="../src/ui/ImagePanel.cpp" line="+74"/>
+        <location filename="../src/ui/ImagePanel.cpp" line="+76"/>
         <source>Image</source>
         <translation>图像</translation>
     </message>
@@ -29,12 +29,12 @@
 a .mat file with an X × Y array or an X × Y × Z array (Z frames),
 or one or more TIFF, PNG or JPG images (one frame each)
 
-or click Load…</source>
+or click here to choose files (Ctrl+L)</source>
         <translation>将图像拖放到此处：
 包含 X × Y 数组或 X × Y × Z 数组（Z 帧）的 .mat 文件，
 或一张或多张 TIFF、PNG、JPG 图像（每张为一帧）
 
-也可以点击“加载…”</translation>
+也可以点击此处选择文件 (Ctrl+L)</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -42,12 +42,12 @@ or click Load…</source>
 a .mat file with an X × Y × Z array (Z frames),
 or one or more TIFF, PNG or JPG images (one frame each)
 
-or click Load…</source>
+or click here to choose files (Ctrl+L)</source>
         <translation>将场景帧拖放到此处：
 包含 X × Y × Z 数组（Z 帧）的 .mat 文件，
 或一张或多张 TIFF、PNG、JPG 图像（每张为一帧）
 
-也可以点击“加载…”</translation>
+也可以点击此处选择文件 (Ctrl+L)</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -58,7 +58,7 @@ or one or more TIFF, PNG or JPG images (one frame each)
 In Mean mode, the pixel-by-pixel mean over all frames
 becomes the dark frame.
 
-or click Load…</source>
+or click here to choose files (Ctrl+D)</source>
         <translation>将暗场帧拖放到此处：
 包含 X × Y × Z 数组（Z 帧）的 .mat 文件，
 或一张或多张 TIFF、PNG、JPG 图像（每张为一帧）
@@ -66,7 +66,7 @@ or click Load…</source>
 在“均值”模式下，所有帧的逐像素均值
 用作暗场帧。
 
-也可以点击“加载…”</translation>
+也可以点击此处选择文件 (Ctrl+D)</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -114,6 +114,198 @@ drop a .mat, TIFF, PNG or JPG file here.</source>
         <location line="+1"/>
         <source>About Qt</source>
         <translation>关于 Qt</translation>
+    </message>
+</context>
+<context>
+    <name>iat::CalibrationDialog</name>
+    <message>
+        <location filename="../src/ui/CalibrationDialog.cpp" line="+20"/>
+        <source>Calibration: flat field, defects and saturation</source>
+        <translation>校准：平场、缺陷与饱和</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Use these corrections for the calibrated image</source>
+        <translation>对校准图像使用这些校正</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Off: light − dark.
+On: (light − dark) × mean(flat − flat dark) / (flat − flat dark), with defective pixels repaired and saturated pixels marked.</source>
+        <translation>关闭：场景 − 暗场。
+开启：(场景 − 暗场) × mean(平场 − 平场的暗场) / (平场 − 平场的暗场)，并修复缺陷像素、标记饱和像素。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Additional frames and maps</source>
+        <translation>附加的帧和图</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Flat frames</source>
+        <translation>平场帧</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Frames of an evenly lit surface, taken with the same lens and aperture as the light frames.
+They show how sensitive each pixel is and how the image darkens towards the corners.</source>
+        <translation>使用与场景帧相同的镜头和光圈拍摄的均匀照明表面。
+它们反映每个像素的灵敏度以及图像向边角变暗的程度。</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Dark frames for the flat</source>
+        <translation>平场的暗场帧</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Dark frames with the exposure time of the flat frames. Without them the dark frames of the
+dark panel are used, which is right only if both have the same exposure time.</source>
+        <translation>与平场帧曝光时间相同的暗场帧。若未提供，则使用暗场面板中的暗场帧，
+仅当两者曝光时间相同时才正确。</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Defect map</source>
+        <translation>缺陷图</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>An image in which every pixel that is not 0 marks a defective pixel.
+It is used in addition to the defects found in the dark and flat frames.</source>
+        <translation>一幅图像，其中每个不为 0 的像素表示一个缺陷像素。
+它与在暗场帧和平场帧中找到的缺陷一起使用。</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Load…</source>
+        <translation>加载…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Clear</source>
+        <translation>清除</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Corrections</source>
+        <translation>校正</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Flat field</source>
+        <translation>平场校正</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Evens out differences in sensitivity between pixels and across the image. Needs flat frames.</source>
+        <translation>消除像素之间以及整幅图像上的灵敏度差异。需要平场帧。</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Repair defective pixels</source>
+        <translation>修复缺陷像素</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Replaces pixels that stand out in the dark or flat frames, and those in the defect map,
+by the mean of the good pixels around them.</source>
+        <translation>将暗场帧或平场帧中明显异常的像素以及缺陷图中的像素
+替换为周围正常像素的均值。</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Threshold</source>
+        <translation>阈值</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source> × spread</source>
+        <translation> × 离散度</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>How far a pixel must differ from its neighbours, in units of the usual difference</source>
+        <translation>像素与其邻域的差异须达到通常差异的多少倍</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Mark saturated pixels</source>
+        <translation>标记饱和像素</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Saturated pixels have no valid value: they become NaN and are left out of the statistics.</source>
+        <translation>饱和像素没有有效数值：它们变为 NaN，不计入统计。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Level</source>
+        <translation>电平</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Automatic</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source> DN</source>
+        <translation> DN</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Light values from here on count as saturated. Automatic (0): the largest value in the frames,
+if it is at the end of an 8, 10, 12, 14 or 16-bit range.</source>
+        <translation>场景帧中达到此值及以上的像素视为饱和。自动 (0)：若帧中的最大值
+位于 8、10、12、14 或 16 位范围的末端，则取该最大值。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Combine frames by</source>
+        <translation>帧合并方式</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Mean</source>
+        <translation>均值</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Mean without outliers</source>
+        <translation>剔除异常值的均值</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Median</source>
+        <translation>中值</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>How the dark and flat frames become one image each. Leaving out outliers keeps cosmic rays
+and blinking pixels in single frames out of it (needs at least 4 frames).</source>
+        <translation>暗场帧和平场帧如何各自合并为一幅图像。剔除异常值可排除
+个别帧中的宇宙射线和闪烁像素（至少需要 4 帧）。</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location line="+55"/>
+        <source>none</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>none: uses the frames of the dark panel</source>
+        <translation>无：使用暗场面板中的帧</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>none: uses the defects found in the frames</source>
+        <translation>无：使用在帧中找到的缺陷</translation>
     </message>
 </context>
 <context>
@@ -348,7 +540,7 @@ drop a .mat, TIFF, PNG or JPG file here.</source>
 <context>
     <name>iat::HsiWorkspace</name>
     <message>
-        <location filename="../src/ui/HsiWorkspace.cpp" line="+141"/>
+        <location filename="../src/ui/HsiWorkspace.cpp" line="+144"/>
         <source>Classes (share of pixels): %1</source>
         <translation>类别（像素占比）：%1</translation>
     </message>
@@ -358,18 +550,7 @@ drop a .mat, TIFF, PNG or JPG file here.</source>
         <translation>聚类没有得到结果。</translation>
     </message>
     <message>
-        <location line="+30"/>
-        <source>Drop a raw 4 × 4 mosaic here (TIFF, PNG or .mat), or a cube (ENVI .hdr, .mat),
-or use “Import from workspace” to take the image or calibrated image of a tab.
-
-A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropped too.</source>
-        <translation>将原始 4 × 4 马赛克（TIFF、PNG 或 .mat）或数据立方体（ENVI .hdr、.mat）拖放到这里，
-或使用“从工作区导入”获取某个标签页的图像或校准图像。
-
-也可以拖入光谱响应文件（含 lambda 和 QE_percent 的 .mat，或 .csv）。</translation>
-    </message>
-    <message>
-        <location line="+73"/>
+        <location line="+133"/>
         <source>Processing…</source>
         <translation>处理中…</translation>
     </message>
@@ -384,12 +565,7 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>打开文件…</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>A raw mosaic (TIFF, PNG, JPEG, .mat), a cube (ENVI .hdr, .mat) or a spectral response file</source>
-        <translation>原始马赛克（TIFF、PNG、JPEG、.mat）、数据立方体（ENVI .hdr、.mat）或光谱响应文件</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Import from workspace…</source>
         <translation>从工作区导入…</translation>
     </message>
@@ -465,12 +641,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+2"/>
-        <location line="+2661"/>
+        <location line="+2779"/>
         <source>Dark offset in DN, subtracted from every pixel. Leave 0 for a calibrated image (light − dark), which has it removed already.</source>
         <translation>暗电平偏移（DN），从每个像素中减去。校准图像（场景 − 暗场）已去除偏移，请保留为 0。</translation>
     </message>
     <message>
-        <location line="-2659"/>
+        <location line="-2777"/>
         <source>Black level (DN):</source>
         <translation>黑电平 (DN)：</translation>
     </message>
@@ -501,12 +677,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+5"/>
-        <location line="+2230"/>
+        <location line="+2324"/>
         <source>Reflectance</source>
         <translation>反射率</translation>
     </message>
     <message>
-        <location line="-2229"/>
+        <location line="-2323"/>
         <source>Divide every band by its mean over a white reference area: spectra become comparable between exposures and lights. Recommended first step.</source>
         <translation>将每个波段除以其在白参考区域内的均值：使不同曝光和光源下的光谱可以比较。推荐作为第一步。</translation>
     </message>
@@ -543,12 +719,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+4"/>
-        <location line="+751"/>
+        <location line="+790"/>
         <source>No white area chosen.</source>
         <translation>尚未选择白参考区域。</translation>
     </message>
     <message>
-        <location line="-748"/>
+        <location line="-787"/>
         <source>Spectral denoise (MNF)</source>
         <translation>光谱降噪 (MNF)</translation>
     </message>
@@ -773,7 +949,7 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>4 个视图</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+225"/>
         <source>Pixels further than this angle from every drawn area are left unmatched</source>
         <translation>与所有绘制区域的夹角都大于此值的像素不进行匹配</translation>
     </message>
@@ -803,7 +979,7 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>最大夹角：</translation>
     </message>
     <message>
-        <location line="+978"/>
+        <location line="+1056"/>
         <source>Raw mosaic</source>
         <translation>原始马赛克</translation>
     </message>
@@ -848,7 +1024,7 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>类别（k 均值）</translation>
     </message>
     <message>
-        <location line="+303"/>
+        <location line="+313"/>
         <source>Draw areas with the spectrum tool: every pixel takes the colour of the area it resembles most.</source>
         <translation>请用光谱工具绘制区域：每个像素将显示为与其最相似区域的颜色。</translation>
     </message>
@@ -863,12 +1039,35 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>A/B 用于对比处理后与未处理的数据立方体：请先开启一个处理步骤</translation>
     </message>
     <message>
-        <location line="-1571"/>
+        <location line="-1665"/>
         <source>View:</source>
         <translation>视图：</translation>
     </message>
     <message>
-        <location line="-489"/>
+        <location line="-532"/>
+        <location line="+1"/>
+        <source>Hide this message</source>
+        <translation>隐藏此消息</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Drop a raw 4 × 4 mosaic here (TIFF, PNG or .mat), or a cube (ENVI .hdr, .mat),
+or click here to choose a file (Ctrl+L).
+
+“Import from workspace…” takes the image or calibrated image of a tab.
+
+A spectral response (.mat with lambda and QE_percent, or .csv) and a sensor profile
+(.iatsensor) can be dropped too.</source>
+        <translation>将原始 4 × 4 马赛克（TIFF、PNG 或 .mat）或数据立方体（ENVI .hdr、.mat）拖放到这里，
+或点击此处选择文件 (Ctrl+L)。
+
+“从工作区导入…”可获取某个标签页的图像或校准图像。
+
+也可以拖入光谱响应文件（含 lambda 和 QE_percent 的 .mat，或 .csv）
+和传感器配置 (.iatsensor)。</translation>
+    </message>
+    <message>
+        <location line="+31"/>
         <source>Click a view to choose what it shows in View: and the options below the image</source>
         <translation>点击一个视图，即可在“视图：”和图像下方的选项中选择它显示的内容</translation>
     </message>
@@ -893,7 +1092,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>得分 (PCA)</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+38"/>
+        <source>A raw mosaic (TIFF, PNG, JPEG, .mat), a cube (ENVI .hdr, .mat), a spectral response file or a sensor profile</source>
+        <translation>原始马赛克（TIFF、PNG、JPEG、.mat）、数据立方体（ENVI .hdr、.mat）、光谱响应文件或传感器配置</translation>
+    </message>
+    <message>
+        <location line="+15"/>
         <source>Correction</source>
         <translation>校正</translation>
     </message>
@@ -909,12 +1113,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+3"/>
-        <location line="+2678"/>
+        <location line="+2796"/>
         <source>No spectral response.</source>
         <translation>无光谱响应。</translation>
     </message>
     <message>
-        <location line="-2676"/>
+        <location line="-2794"/>
         <source>Spectral correction</source>
         <translation>光谱校正</translation>
     </message>
@@ -970,14 +1174,14 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+2"/>
-        <location line="+2702"/>
+        <location line="+2820"/>
         <location line="+1"/>
         <location line="+12"/>
         <source>none</source>
         <translation>无</translation>
     </message>
     <message>
-        <location line="-2712"/>
+        <location line="-2830"/>
         <source>Remove the white frame</source>
         <translation>移除白参考帧</translation>
     </message>
@@ -1152,7 +1356,7 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>以两个或四个并排视图显示数据立方体。点击一个视图使其成为当前视图：“视图：”和图像下方的选项随后设置它显示的内容。缩放、平移和鼠标指针在所有视图中同步。</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+14"/>
         <source>Refresh</source>
         <translation>刷新</translation>
     </message>
@@ -1179,12 +1383,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1515"/>
+        <location line="+1603"/>
         <source>Compare with the unprocessed cube: drag the divider across the image</source>
         <translation>与未处理的数据立方体对比：在图像上拖动分隔线</translation>
     </message>
     <message>
-        <location line="-1486"/>
+        <location line="-1574"/>
         <source>The raw sensor image, before extraction.</source>
         <translation>提取前的原始传感器图像。</translation>
     </message>
@@ -1260,12 +1464,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+1"/>
-        <location line="+1480"/>
+        <location line="+1568"/>
         <source>Choose a reference: click a pixel or drag an area.</source>
         <translation>选择参考：单击像素或拖出区域。</translation>
     </message>
     <message>
-        <location line="-1478"/>
+        <location line="-1566"/>
         <source>Threshold:</source>
         <translation>阈值：</translation>
     </message>
@@ -1346,12 +1550,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
     </message>
     <message>
         <location line="+5"/>
-        <location line="+1831"/>
+        <location line="+1919"/>
         <source>No selection.</source>
         <translation>未选择。</translation>
     </message>
     <message>
-        <location line="-1830"/>
+        <location line="-1918"/>
         <source>Clear selection</source>
         <translation>清除选择</translation>
     </message>
@@ -1376,35 +1580,35 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>载荷</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+70"/>
         <source>Open a raw mosaic, a cube or a spectral response</source>
         <translation>打开原始马赛克、数据立方体或光谱响应</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Hyperspectral files (*.tif *.tiff *.png *.jpg *.jpeg *.mat *.hdr *.img *.csv *.txt);;All files (*)</source>
-        <translation>高光谱文件 (*.tif *.tiff *.png *.jpg *.jpeg *.mat *.hdr *.img *.csv *.txt);;所有文件 (*)</translation>
+        <location line="+2271"/>
+        <source>Sensor profile loaded; these files are missing or could not be read: %1</source>
+        <translation>已加载传感器配置；以下文件缺失或无法读取：%1</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="-2244"/>
         <location line="+25"/>
         <source>Cube from %1 (%2 × %3 × %4)</source>
         <translation>来自 %1 的数据立方体（%2 × %3 × %4）</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+1989"/>
+        <location line="+2071"/>
         <source>%1 holds no image.</source>
         <translation>%1 中没有图像。</translation>
     </message>
     <message>
-        <location line="-1984"/>
-        <location line="+35"/>
+        <location line="-2066"/>
+        <location line="+36"/>
         <source>%1 · %2 · %3</source>
         <translation>%1 · %2 · %3</translation>
     </message>
     <message>
-        <location line="-33"/>
+        <location line="-34"/>
         <source> · frame 1 of %1 (use a tab and “Import from workspace” for the mean)</source>
         <translation> · 第 1 帧，共 %1 帧（如需均值，请在标签页中加载后“从工作区导入”）</translation>
     </message>
@@ -1414,12 +1618,12 @@ A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropp
         <translation>%1 · %2 %3</translation>
     </message>
     <message>
-        <location line="+926"/>
+        <location line="+973"/>
         <source>Processing and views reset to their defaults.</source>
         <translation>处理和视图已恢复为默认设置。</translation>
     </message>
     <message>
-        <location line="+954"/>
+        <location line="+988"/>
         <source>%1 · %2 channels</source>
         <translation>%1 · %2 个通道</translation>
     </message>
@@ -1497,7 +1701,7 @@ Peak widths, FWHM (nm): %4</source>
         <translation>参考帧作用于原始马赛克图像；此数据立方体是从文件打开的。</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+31"/>
         <source> (mean of %1 frames)</source>
         <translation>（%1 帧的平均）</translation>
     </message>
@@ -1512,7 +1716,7 @@ Peak widths, FWHM (nm): %4</source>
         <translation>从工作区选择暗帧</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
         <source>Save sensor profile</source>
         <translation>保存传感器配置</translation>
     </message>
@@ -1532,22 +1736,17 @@ Peak widths, FWHM (nm): %4</source>
         <translation>传感器配置 (*.iatsensor);;所有文件 (*)</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+31"/>
         <source>Saved sensor profile %1</source>
         <translation>已保存传感器配置 %1</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+55"/>
         <source>Sensor profile loaded: %1</source>
         <translation>已加载传感器配置：%1</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Sensor profile loaded; not found: %1</source>
-        <translation>已加载传感器配置；未找到：%1</translation>
-    </message>
-    <message>
-        <location line="-2012"/>
+        <location line="-2095"/>
         <source>White area: rows %1–%2, columns %3–%4</source>
         <translation>白参考区域：第 %1–%2 行，第 %3–%4 列</translation>
     </message>
@@ -1562,22 +1761,32 @@ Peak widths, FWHM (nm): %4</source>
         <translation>马赛克排列无效：通道 1–16 必须各出现一次。</translation>
     </message>
     <message>
-        <location line="+1356"/>
+        <location line="+1411"/>
         <source>Value (DN)</source>
         <translation>数值 (DN)</translation>
     </message>
     <message>
-        <location line="-1169"/>
+        <location line="-1180"/>
         <source>No cube yet.</source>
         <translation>尚无数据立方体。</translation>
     </message>
     <message>
-        <location line="-719"/>
+        <location line="-796"/>
         <source>About 610, 550 and 490 nm</source>
         <translation>约 610、550 和 490 nm</translation>
     </message>
     <message>
-        <location line="+722"/>
+        <location line="+280"/>
+        <source>Hyperspectral files (*.tif *.tiff *.png *.jpg *.jpeg *.mat *.hdr *.img *.csv *.txt *.iatsensor);;All files (*)</source>
+        <translation>高光谱文件 (*.tif *.tiff *.png *.jpg *.jpeg *.mat *.hdr *.img *.csv *.txt *.iatsensor);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location line="+376"/>
+        <source>%1 The view still shows the previous cube.</source>
+        <translation>%1 视图仍显示之前的数据立方体。</translation>
+    </message>
+    <message>
+        <location line="+143"/>
         <source>Cube: %1 × %2 × %3 bands</source>
         <translation>数据立方体：%1 × %2 × %3 个波段</translation>
     </message>
@@ -1608,7 +1817,7 @@ Peak widths, FWHM (nm): %4</source>
         <translation>光谱响应 (*.mat *.csv *.txt);;所有文件 (*)</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+29"/>
         <source>Spectral response loaded: %1</source>
         <translation>已加载光谱响应：%1</translation>
     </message>
@@ -1653,7 +1862,7 @@ Peak widths, FWHM (nm): %4</source>
         <translation>每个像素显示为光谱与其最相似的绘制区域的颜色（光谱角制图分类），相似度越低越暗</translation>
     </message>
     <message>
-        <location line="+234"/>
+        <location line="+244"/>
         <source>Red, green, blue = first three principal components. Variance: %1</source>
         <translation>红、绿、蓝 = 前三个主成分。方差：%1</translation>
     </message>
@@ -1823,29 +2032,30 @@ Peak widths, FWHM (nm): %4</source>
     </message>
     <message>
         <location line="+33"/>
-        <location line="+75"/>
+        <location line="+85"/>
         <source>There is no cube to save.</source>
         <translation>没有可保存的数据立方体。</translation>
     </message>
     <message>
-        <location line="-66"/>
-        <location line="+29"/>
-        <location line="+30"/>
+        <location line="-75"/>
+        <location line="+32"/>
+        <location line="+33"/>
         <source>Saved %1</source>
         <translation>已保存 %1</translation>
     </message>
     <message>
-        <location line="-30"/>
+        <location line="-31"/>
         <source>Could not save %1</source>
         <translation>无法保存 %1</translation>
     </message>
     <message>
         <location line="+25"/>
+        <location line="+62"/>
         <source>There are no spectra to save: keep a point or an area with the spectrum tool first.</source>
         <translation>没有可保存的光谱：请先用光谱工具保留一个点或区域。</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="-40"/>
         <source>ENVI header (*.hdr)</source>
         <translation>ENVI 头文件 (*.hdr)</translation>
     </message>
@@ -1865,7 +2075,12 @@ Peak widths, FWHM (nm): %4</source>
         <translation>保存数据立方体</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+12"/>
+        <source>There is no view to save yet.</source>
+        <translation>还没有可保存的视图。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Save view</source>
         <translation>保存视图</translation>
     </message>
@@ -1875,7 +2090,7 @@ Peak widths, FWHM (nm): %4</source>
         <translation>PNG 图像 (*.png)</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+20"/>
         <source>Save spectra</source>
         <translation>保存光谱</translation>
     </message>
@@ -1961,7 +2176,7 @@ Peak widths, FWHM (nm): %4</source>
 <context>
     <name>iat::ImagePanel</name>
     <message>
-        <location filename="../src/ui/ImagePanel.cpp" line="+146"/>
+        <location filename="../src/ui/ImagePanel.cpp" line="+176"/>
         <source>Auto calibration off</source>
         <translation>自动校准已关闭</translation>
     </message>
@@ -1979,7 +2194,12 @@ Click to remove the loaded image and turn automatic calibration
 （场景图像 − 暗场图像）。</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+12"/>
+        <source>Calibration…</source>
+        <translation>校准…</translation>
+    </message>
+    <message>
+        <location line="+15"/>
         <source>Single frame</source>
         <translation>单帧</translation>
     </message>
@@ -2023,7 +2243,7 @@ Automatic calibration then turns off.</source>
         <translation>未加载文件</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+21"/>
         <source>Frame</source>
         <translation>帧</translation>
     </message>
@@ -2084,24 +2304,24 @@ Automatic calibration then turns off.</source>
     </message>
     <message>
         <location line="+26"/>
-        <location line="+814"/>
+        <location line="+851"/>
         <source>Mean [DN]</source>
         <translation>均值 [DN]</translation>
     </message>
     <message>
-        <location line="-813"/>
-        <location line="+813"/>
+        <location line="-850"/>
+        <location line="+850"/>
         <source>Std [DN]</source>
         <translation>标准差 [DN]</translation>
     </message>
     <message>
-        <location line="-812"/>
-        <location line="+812"/>
+        <location line="-849"/>
+        <location line="+849"/>
         <source>Noise [DN]</source>
         <translation>噪声 [DN]</translation>
     </message>
     <message>
-        <location line="-795"/>
+        <location line="-832"/>
         <source>Export</source>
         <translation>导出</translation>
     </message>
@@ -2128,7 +2348,12 @@ Noise, or all frames of the stack behind this panel</source>
         <translation>所有帧…</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+1"/>
+        <source>All frames, processed…</source>
+        <translation>所有帧（处理后）…</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Image (.png)</source>
         <translation>图像 (.png)</translation>
     </message>
@@ -2139,12 +2364,12 @@ Noise, or all frames of the stack behind this panel</source>
     </message>
     <message>
         <location line="+41"/>
-        <location line="+457"/>
+        <location line="+482"/>
         <source>Image processing: %1</source>
         <translation>图像处理：%1</translation>
     </message>
     <message>
-        <location line="-440"/>
+        <location line="-465"/>
         <source>Show one frame of the stack: %1(:, :, k).
 Choose the frame below the image.</source>
         <translation>显示堆栈中的一帧：%1(:, :, k)。
@@ -2161,12 +2386,29 @@ Choose the frame below the image.</source>
         <translation>图像中没有有限值（全部为 NaN 或 Inf）。</translation>
     </message>
     <message>
-        <location line="+105"/>
+        <location line="+115"/>
         <source>of %1</source>
         <translation>/ %1</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+38"/>
+        <source>Flat field, defect map and saturation: corrections beyond light − dark,
+with the extra frames and maps they need.</source>
+        <translation>平场、缺陷图和饱和：场景 − 暗场之外的校正，
+以及它们所需的附加帧和图。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>In use.</source>
+        <translation>使用中。</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Not in use: light − dark.</source>
+        <translation>未使用：场景 − 暗场。</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Mean mode shows the mean over all frames.
 Switch to Single frame to choose one frame.</source>
         <translation>“均值”模式显示所有帧的均值。
@@ -2399,7 +2641,7 @@ Turn on a stage under Processing… first.</source>
 请先在“图像处理…”中开启某个阶段。</translation>
     </message>
     <message>
-        <location line="+74"/>
+        <location line="+82"/>
         <source>Image processing failed (not enough memory?). Showing the unprocessed image.</source>
         <translation>图像处理失败（内存不足？）。显示未处理的图像。</translation>
     </message>
@@ -2465,12 +2707,17 @@ Turn on a stage under Processing… first.</source>
         <translation>将所有帧保存为 .mat…</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
+        <source>Save all frames, processed, as .mat…</source>
+        <translation>将所有帧（处理后）保存为 .mat…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Fit to window</source>
         <translation>适应窗口</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Image processing…</source>
         <translation>图像处理…</translation>
     </message>
@@ -2523,7 +2770,7 @@ Load an image in single image mode, or light and dark frames in three-panel mode
 <context>
     <name>iat::MainWindow</name>
     <message>
-        <location filename="../src/ui/MainWindow.cpp" line="+26"/>
+        <location filename="../src/ui/MainWindow.cpp" line="+34"/>
         <source>Image Analyzer Tool</source>
         <translation>Image Analyzer Tool</translation>
     </message>
@@ -2533,12 +2780,18 @@ Load an image in single image mode, or light and dark frames in three-panel mode
         <translation>新建标签页 (Ctrl+T)</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+27"/>
+        <location line="+1"/>
+        <source>Working…</source>
+        <translation>正在处理…</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Drop a .mat file, or one or more TIFF, PNG or JPG images, onto the panel. For light, dark and calibrated frames, use the switch at the top right.</source>
         <translation>将一个 .mat 文件，或一张或多张 TIFF、PNG、JPG 图像拖放到面板上。如需场景帧、暗场帧和校准帧，请使用右上角的切换开关。</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+39"/>
         <source>&amp;File</source>
         <translation>文件(&amp;F)</translation>
     </message>
@@ -2549,12 +2802,12 @@ Load an image in single image mode, or light and dark frames in three-panel mode
     </message>
     <message>
         <location line="+5"/>
-        <location line="+85"/>
+        <location line="+109"/>
         <source>Open &amp;light frames…</source>
         <translation>打开场景帧(&amp;L)…</translation>
     </message>
     <message>
-        <location line="-78"/>
+        <location line="-102"/>
         <source>Ctrl+L</source>
         <translation>Ctrl+L</translation>
     </message>
@@ -2574,9 +2827,29 @@ Load an image in single image mode, or light and dark frames in three-panel mode
         <translation>打开校准图像(&amp;A)…</translation>
     </message>
     <message>
+        <location line="+14"/>
+        <source>Ctrl+S</source>
+        <translation>Ctrl+S</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Ctrl+Shift+S</source>
+        <translation>Ctrl+Shift+S</translation>
+    </message>
+    <message>
         <location line="+5"/>
         <source>&amp;Close tab</source>
         <translation>关闭标签页(&amp;C)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Re&amp;open closed tab</source>
+        <translation>重新打开已关闭的标签页(&amp;O)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Ctrl+Shift+T</source>
+        <translation>Ctrl+Shift+T</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2614,7 +2887,7 @@ Load an image in single image mode, or light and dark frames in three-panel mode
         <translation>关于 Qt(&amp;Q)</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>Could not restart. Close the app and open it again to change the language.</source>
         <translation>无法重新启动。请关闭程序后重新打开，以切换语言。</translation>
     </message>
@@ -2624,7 +2897,7 @@ Load an image in single image mode, or light and dark frames in three-panel mode
         <translation>会话 %1</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+23"/>
         <source>Open &amp;image…</source>
         <translation>打开图像(&amp;I)…</translation>
     </message>
@@ -2634,7 +2907,57 @@ Load an image in single image mode, or light and dark frames in three-panel mode
         <translation>打开原始马赛克或数据立方体(&amp;M)…</translation>
     </message>
     <message>
+        <location line="+3"/>
+        <source>Sav&amp;e cube…</source>
+        <translation>保存数据立方体(&amp;E)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sav&amp;e image on display as .mat…</source>
+        <translation>将当前图像保存为 .mat(&amp;E)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sav&amp;e calibrated image as .mat…</source>
+        <translation>将校准图像保存为 .mat(&amp;E)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save &amp;view as PNG…</source>
+        <translation>将视图保存为 PNG(&amp;V)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save image as &amp;PNG…</source>
+        <translation>将图像保存为 PNG(&amp;P)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save calibrated image as &amp;PNG…</source>
+        <translation>将校准图像保存为 PNG(&amp;P)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save spec&amp;tra as CSV…</source>
+        <translation>将光谱保存为 CSV(&amp;T)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save &amp;all frames as .mat…</source>
+        <translation>将所有帧保存为 .mat(&amp;A)…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save &amp;all calibrated frames as .mat…</source>
+        <translation>将所有校准帧保存为 .mat(&amp;A)…</translation>
+    </message>
+    <message>
         <location line="+21"/>
+        <source>Closed “%1”. File → Reopen closed tab (Ctrl+Shift+T) brings it back.</source>
+        <translation>已关闭“%1”。通过 文件 → 重新打开已关闭的标签页 (Ctrl+Shift+T) 可恢复。</translation>
+    </message>
+    <message>
+        <location line="+26"/>
         <source>Rename tab</source>
         <translation>重命名标签页</translation>
     </message>
@@ -2893,7 +3216,7 @@ Load an image in single image mode, or light and dark frames in three-panel mode
 <context>
     <name>iat::PipelineDialog</name>
     <message>
-        <location filename="../src/ui/PipelineDialog.cpp" line="+308"/>
+        <location filename="../src/ui/PipelineDialog.cpp" line="+319"/>
         <source>Image processing</source>
         <translation>图像处理</translation>
     </message>
@@ -2934,11 +3257,42 @@ Load an image in single image mode, or light and dark frames in three-panel mode
     </message>
     <message>
         <location line="+1"/>
-        <source>Ready-made settings for common situations. A preset replaces all settings.</source>
-        <translation>针对常见情况的现成设置。预设会替换全部设置。</translation>
+        <source>Ready-made settings for common situations. A preset replaces all settings (Undo brings them back).</source>
+        <translation>针对常见情况的现成设置。预设会替换全部设置（可撤销）。</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+17"/>
+        <source>Settings</source>
+        <translation>设置</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save these settings, or use saved ones: in another panel, another session or later</source>
+        <translation>保存这些设置，或使用已保存的设置：用于其他面板、其他会话或以后</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Save to a file…</source>
+        <translation>保存到文件…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Load from a file…</source>
+        <translation>从文件加载…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Copy settings</source>
+        <translation>复制设置</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+3"/>
+        <source>Paste settings</source>
+        <translation>粘贴设置</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Reset stage</source>
         <translation>重置阶段</translation>
     </message>
@@ -2958,7 +3312,27 @@ Load an image in single image mode, or light and dark frames in three-panel mode
         <translation>所有阶段恢复默认设置并全部旁路：显示未处理的图像</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+4"/>
+        <source>Undo</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Undo the last change of the settings, presets and resets included (Ctrl+Z)</source>
+        <translation>撤销上一次设置更改，包括预设和重置 (Ctrl+Z)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Redo</source>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Make the change that was undone again (Ctrl+Y)</source>
+        <translation>重新执行刚撤销的更改 (Ctrl+Y)</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Show original</source>
         <translation>显示原图</translation>
     </message>
@@ -2980,7 +3354,42 @@ image, right of it (B) the processed one. Drag the divider across the image.</so
         <translation>关闭</translation>
     </message>
     <message>
-        <location line="+150"/>
+        <location line="+212"/>
+        <source>The clipboard holds no image processing settings. Use “Copy settings” in another processing window first.</source>
+        <translation>剪贴板中没有图像处理设置。请先在另一个图像处理窗口中使用“复制设置”。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Save image processing settings</source>
+        <translation>保存图像处理设置</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Image processing settings (*.iatpipeline)</source>
+        <translation>图像处理设置 (*.iatpipeline)</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Could not save</source>
+        <translation>无法保存</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Load image processing settings</source>
+        <translation>加载图像处理设置</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Image processing settings (*.iatpipeline);;All files (*)</source>
+        <translation>图像处理设置 (*.iatpipeline);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Could not load the settings</source>
+        <translation>无法加载设置</translation>
+    </message>
+    <message>
+        <location line="+58"/>
         <source>Bypassed</source>
         <translation>已旁路</translation>
     </message>
@@ -3008,25 +3417,25 @@ image, right of it (B) the processed one. Drag the divider across the image.</so
 <context>
     <name>iat::SessionTab</name>
     <message>
-        <location filename="../src/ui/SessionTab.cpp" line="+164"/>
-        <location line="+311"/>
+        <location filename="../src/ui/SessionTab.cpp" line="+188"/>
+        <location line="+318"/>
         <source>image</source>
         <translation>图像</translation>
     </message>
     <message>
-        <location line="-311"/>
-        <location line="+448"/>
+        <location line="-318"/>
+        <location line="+682"/>
         <source>light frames</source>
         <translation>场景帧</translation>
     </message>
     <message>
-        <location line="-447"/>
-        <location line="+450"/>
+        <location line="-681"/>
+        <location line="+684"/>
         <source>dark frames</source>
         <translation>暗场帧</translation>
     </message>
     <message>
-        <location line="-447"/>
+        <location line="-681"/>
         <source>calibrated frames</source>
         <translation>校准帧</translation>
     </message>
@@ -3059,6 +3468,11 @@ image, right of it (B) the processed one. Drag the divider across the image.</so
         <location line="+10"/>
         <source>light − dark · %1 × %2</source>
         <translation>场景 − 暗场 · %1 × %2</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>light − dark, corrected · %1 × %2</source>
+        <translation>场景 − 暗场，已校正 · %1 × %2</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -3107,11 +3521,12 @@ image, right of it (B) the processed one. Drag the divider across the image.</so
     </message>
     <message>
         <location line="+17"/>
+        <location line="+310"/>
         <source>Cannot load these files</source>
         <translation>无法加载这些文件</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="-302"/>
         <source>%1 images</source>
         <translation>%1 张图像</translation>
     </message>
@@ -3137,7 +3552,7 @@ image, right of it (B) the processed one. Drag the divider across the image.</so
         <translation>个文件</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+38"/>
         <source>No image data</source>
         <translation>没有图像数据</translation>
     </message>
@@ -3170,7 +3585,7 @@ Which one holds the %2?</source>
 哪一个是%2？</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+22"/>
         <source>Could not open file</source>
         <translation>无法打开文件</translation>
     </message>
@@ -3180,7 +3595,7 @@ Which one holds the %2?</source>
         <translation>无法打开 %1</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+13"/>
         <source>Could not open images</source>
         <translation>无法打开图像</translation>
     </message>
@@ -3190,22 +3605,23 @@ Which one holds the %2?</source>
         <translation>无法打开图像：%1</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+9"/>
         <source>%1 … %2 · %3 %4 files</source>
         <translation>%1 … %2 · %3 个%4文件</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+37"/>
         <source>Loaded a calibrated image: %1 · automatic calibration is off</source>
         <translation>已加载校准图像：%1 · 自动校准已关闭</translation>
     </message>
     <message>
         <location line="+1"/>
+        <location line="+183"/>
         <source>Loaded %1: %2</source>
         <translation>已加载%1：%2</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="-137"/>
         <source>Calculated noise of %1 [DN]: %2</source>
         <translation>%1的噪声 [DN]：%2</translation>
     </message>
@@ -3237,12 +3653,92 @@ Which one holds the %2?</source>
         <translation>正在计算 %1的均值…</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+25"/>
         <source>Automatic calibration is on: light image − dark image</source>
         <translation>自动校准已开启：场景图像 − 暗场图像</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+13"/>
+        <source>Open a defect map</source>
+        <translation>打开缺陷图</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open flat frames: one .mat file, or one or more images</source>
+        <translation>打开平场帧：一个 .mat 文件，或一张或多张图像</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Open dark frames for the flat: one .mat file, or one or more images</source>
+        <translation>打开平场的暗场帧：一个 .mat 文件，或一张或多张图像</translation>
+    </message>
+    <message>
+        <location line="+46"/>
+        <source>Reading …</source>
+        <translation>正在读取…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>defect map</source>
+        <translation>缺陷图</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>flat frames</source>
+        <translation>平场帧</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>dark frames for the flat</source>
+        <translation>平场的暗场帧</translation>
+    </message>
+    <message>
+        <location line="+65"/>
+        <source>Not in use: the calibrated image is light − dark.</source>
+        <translation>未使用：校准图像为场景 − 暗场。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Load light and dark frames first.</source>
+        <translation>请先加载场景帧和暗场帧。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Calculating …</source>
+        <translation>正在计算…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Flat field: off</source>
+        <translation>平场校正：关闭</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Flat field: applied</source>
+        <translation>平场校正：已应用</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Flat field: not applied, no usable flat frames</source>
+        <translation>平场校正：未应用，没有可用的平场帧</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Defective pixels repaired: %1</source>
+        <translation>已修复的缺陷像素：%1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Saturated from %1 DN</source>
+        <translation>饱和电平：%1 DN 起</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Saturation: the frames do not reach the end of a sensor&apos;s range</source>
+        <translation>饱和：帧中的数值未达到传感器量程的末端</translation>
+    </message>
+    <message>
+        <location line="+67"/>
         <source>Mean of %1</source>
         <translation>%1的均值</translation>
     </message>
@@ -3272,7 +3768,22 @@ Which one holds the %2?</source>
         <translation>暗场帧 %1/%2</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+4"/>
+        <source> · flat field</source>
+        <translation> · 平场校正</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source> · %1 pixels repaired</source>
+        <translation> · 已修复 %1 个像素</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source> · saturated pixels marked</source>
+        <translation> · 已标记饱和像素</translation>
+    </message>
+    <message>
+        <location line="+58"/>
         <source>Dark frames ready.
 
 Now load light frames to compute
@@ -3330,7 +3841,22 @@ Load files with the same X × Y size.</source>
 请加载 X × Y 尺寸相同的文件。</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+9"/>
+        <source>Preparing the calibration …</source>
+        <translation>正在准备校准…</translation>
+    </message>
+    <message>
+        <location line="+141"/>
+        <source>There is no image to save yet.</source>
+        <translation>还没有可保存的图像。</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>There is no calibrated image to save yet: load light and dark frames first.</source>
+        <translation>还没有可保存的校准图像：请先加载场景帧和暗场帧。</translation>
+    </message>
+    <message>
+        <location line="+20"/>
         <source>Save image as PNG</source>
         <translation>将图像另存为 PNG</translation>
     </message>
@@ -3356,6 +3882,11 @@ Load files with the same X × Y size.</source>
     </message>
     <message>
         <location line="+2"/>
+        <source>Process all frames and save them as .mat</source>
+        <translation>处理所有帧并保存为 .mat</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Save image data as .mat</source>
         <translation>将图像数据保存为 .mat</translation>
     </message>
@@ -3371,6 +3902,21 @@ Load files with the same X × Y size.</source>
     </message>
     <message>
         <location line="+17"/>
+        <source>Image processing is off for this panel: turn on a stage under Processing… first.</source>
+        <translation>此面板的图像处理已关闭：请先在“图像处理…”中开启一个阶段。</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Processing %1 frames and saving %2 …</source>
+        <translation>正在处理 %1 帧并保存 %2 …</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Image processing failed (not enough memory?).</source>
+        <translation>图像处理失败（内存不足？）。</translation>
+    </message>
+    <message>
+        <location line="+40"/>
         <source>Saved %1</source>
         <translation>已保存 %1</translation>
     </message>
@@ -3395,7 +3941,7 @@ Load files with the same X × Y size.</source>
         <translation>无法写入 %1。</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+43"/>
         <source>Saving %1 …</source>
         <translation>正在保存 %1…</translation>
     </message>
@@ -3688,14 +4234,42 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
 </context>
 <context>
+    <name>iat::calibration</name>
+    <message>
+        <location filename="../src/core/Calibration.cpp" line="+168"/>
+        <source>The flat frames and their dark frames differ in size.</source>
+        <translation>平场帧与其暗场帧的尺寸不同。</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>The flat frames are not brighter than their dark frames.</source>
+        <translation>平场帧并不比其暗场帧亮。</translation>
+    </message>
+    <message>
+        <location line="+187"/>
+        <source>The flat frames are not used: their size differs from the light frames.</source>
+        <translation>未使用平场帧：其尺寸与场景帧不同。</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>The defect map is not used: its size differs from the light frames.</source>
+        <translation>未使用缺陷图：其尺寸与场景帧不同。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>More than 5 % of the pixels count as defective. Check the defect map, or raise the threshold.</source>
+        <translation>超过 5 % 的像素被判为缺陷。请检查缺陷图，或提高阈值。</translation>
+    </message>
+</context>
+<context>
     <name>iat::hsi</name>
     <message>
-        <location filename="../src/core/Hsi.cpp" line="+208"/>
+        <location filename="../src/core/Hsi.cpp" line="+254"/>
         <source>Band %1</source>
         <translation>波段 %1</translation>
     </message>
     <message>
-        <location line="+68"/>
+        <location line="+107"/>
         <source>The mosaic layout must contain every channel 1–16 exactly once.</source>
         <translation>马赛克排列必须恰好包含通道 1–16 各一次。</translation>
     </message>
@@ -3710,7 +4284,12 @@ click or drag with the spectrum tool to keep one.</source>
         <translation>已从 %1 × %2 裁剪为 %3 × %4（4 的倍数）。</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+4"/>
+        <source>%1 empty pixels filled from neighbours of the same channel.</source>
+        <translation>%1 个空像素已由同通道的邻近像素填充。</translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Values exceed %1: treated as MSB-aligned and shifted down.</source>
         <translation>数值超过 %1：视为高位对齐数据并已右移。</translation>
     </message>
@@ -3917,7 +4496,7 @@ click or drag with the spectrum tool to keep one.</source>
         <translation>无</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+32"/>
         <source>Flat field: (image − dark) / (white − dark).</source>
         <translation>平场校正：(图像 − 暗帧) / (白参考 − 暗帧)。</translation>
     </message>
@@ -3938,14 +4517,14 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+2"/>
-        <source>%1 pixels have no signal in the white frame and are left empty.</source>
-        <translation>%1 个像素在白参考帧中无信号，保留为空。</translation>
+        <source>%1 pixels have no signal in the white frame.</source>
+        <translation>%1 个像素在白参考帧中没有信号。</translation>
     </message>
 </context>
 <context>
     <name>iat::isp</name>
     <message>
-        <location filename="../src/core/Isp.cpp" line="+89"/>
+        <location filename="../src/core/Isp.cpp" line="+92"/>
         <source>px</source>
         <translation>像素</translation>
     </message>
@@ -3971,16 +4550,56 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+1"/>
-        <source>Clip at 0</source>
-        <translation>截断为 0</translation>
-    </message>
-    <message>
-        <location line="+0"/>
         <source>Keep</source>
         <translation>保留</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+0"/>
+        <source>Clip at 0 after denoising</source>
+        <translation>降噪后截断为 0</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Noise level</source>
+        <translation>噪声水平</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Follows the brightness</source>
+        <translation>随亮度变化</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>One value for the whole image</source>
+        <translation>整幅图像取同一值</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Input window</source>
+        <translation>输入窗口</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Automatic (each image by itself)</source>
+        <translation>自动（每幅图像单独计算）</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fixed (images stay comparable)</source>
+        <translation>固定（图像之间可比较）</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Black point</source>
+        <translation>黑点</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>White point (input)</source>
+        <translation>白点（输入）</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Correct</source>
         <translation>校正</translation>
     </message>
@@ -4026,12 +4645,12 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+186"/>
+        <location line="+208"/>
         <source>8-bit</source>
         <translation>8 位</translation>
     </message>
     <message>
-        <location line="-186"/>
+        <location line="-208"/>
         <source>6-bit</source>
         <translation>6 位</translation>
     </message>
@@ -4042,6 +4661,52 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+8"/>
+        <source>Temporal denoise</source>
+        <translation>时域降噪</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Temporal</source>
+        <translation>时域</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Averages the frame with the frames before and after it. Needs a stack, shown one frame at a time. Reduces noise without any blur.</source>
+        <translation>将该帧与其前后的帧平均。需要堆栈，并以单帧方式显示。降低噪声而不产生任何模糊。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Motion-adaptive average</source>
+        <translation>运动自适应平均</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A neighbouring frame counts less wherever it differs by more than the noise, so moving parts do not smear.</source>
+        <translation>相邻帧中差异超过噪声的位置权重较低，因此运动部分不会拖影。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+5"/>
+        <source>Frames on each side</source>
+        <translation>每侧帧数</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Motion threshold</source>
+        <translation>运动阈值</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Plain average</source>
+        <translation>简单平均</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Every frame counts the same. The most noise reduction for a scene that stands still; anything that moves leaves a trail.</source>
+        <translation>每帧权重相同。对静止场景降噪最强；任何运动都会留下拖影。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <location line="+1"/>
         <location line="+5"/>
         <source>Black level</source>
@@ -4102,12 +4767,12 @@ click or drag with the spectrum tool to keep one.</source>
         <location line="+4"/>
         <location line="+8"/>
         <location line="+14"/>
-        <location line="+168"/>
+        <location line="+175"/>
         <source>Threshold</source>
         <translation>阈值</translation>
     </message>
     <message>
-        <location line="-188"/>
+        <location line="-195"/>
         <source>Median threshold</source>
         <translation>中值阈值</translation>
     </message>
@@ -4158,25 +4823,25 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+40"/>
+        <location line="+44"/>
         <source>Window</source>
         <translation>窗口</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="-43"/>
         <source>lines</source>
         <translation>行</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+34"/>
-        <location line="+25"/>
-        <location line="+25"/>
+        <location line="+37"/>
+        <location line="+26"/>
+        <location line="+28"/>
         <source>Strength</source>
         <translation>强度</translation>
     </message>
     <message>
-        <location line="-81"/>
+        <location line="-88"/>
         <source>Digital gain</source>
         <translation>数字增益</translation>
     </message>
@@ -4223,12 +4888,7 @@ click or drag with the spectrum tool to keep one.</source>
         <translation>降噪</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Reduces pixel noise. Strengths are relative to the noise level estimated from the image.</source>
-        <translation>降低像素噪声。强度以从图像估计出的噪声水平为基准。</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+4"/>
         <source>Bilateral filter</source>
         <translation>双边滤波</translation>
     </message>
@@ -4248,7 +4908,7 @@ click or drag with the spectrum tool to keep one.</source>
         <translation>值域</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Guided filter</source>
         <translation>引导滤波</translation>
     </message>
@@ -4259,20 +4919,20 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+111"/>
+        <location line="+116"/>
         <source>Radius</source>
         <translation>半径</translation>
     </message>
     <message>
-        <location line="-110"/>
-        <location line="+27"/>
-        <location line="+56"/>
+        <location line="-115"/>
+        <location line="+29"/>
+        <location line="+59"/>
         <location line="+29"/>
         <source>Edge threshold</source>
         <translation>边缘阈值</translation>
     </message>
     <message>
-        <location line="-111"/>
+        <location line="-115"/>
         <source>Non-local means</source>
         <translation>非局部均值</translation>
     </message>
@@ -4292,7 +4952,7 @@ click or drag with the spectrum tool to keep one.</source>
         <translation>图像块</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+3"/>
         <source>Median filter</source>
         <translation>中值滤波</translation>
     </message>
@@ -4313,12 +4973,12 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+115"/>
+        <location line="+118"/>
         <source>Radius (σ)</source>
         <translation>半径 (σ)</translation>
     </message>
     <message>
-        <location line="-112"/>
+        <location line="-115"/>
         <source>Dynamic range compression</source>
         <translation>动态范围压缩</translation>
     </message>
@@ -4344,18 +5004,18 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+55"/>
+        <location line="+58"/>
         <source>Base contrast</source>
         <translation>基础层对比度</translation>
     </message>
     <message>
-        <location line="-54"/>
-        <location line="+56"/>
+        <location line="-57"/>
+        <location line="+59"/>
         <source>Filter radius</source>
         <translation>滤波半径</translation>
     </message>
     <message>
-        <location line="-54"/>
+        <location line="-57"/>
         <source>Global log curve</source>
         <translation>全局对数曲线</translation>
     </message>
@@ -4376,23 +5036,28 @@ click or drag with the spectrum tool to keep one.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+17"/>
+        <location line="+20"/>
         <source>Gamma</source>
         <translation>伽马</translation>
     </message>
     <message>
-        <location line="-14"/>
+        <location line="-17"/>
         <location line="+1"/>
         <source>Tone mapping</source>
         <translation>色调映射</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Maps the full range of the data to the 256 grey levels of a display. The result is in display values, 0 to 255.</source>
-        <translation>把数据的整个范围映射到显示器的 256 个灰度级。结果为显示值，0 到 255。</translation>
+        <location line="-54"/>
+        <source>Reduces pixel noise. Strengths are relative to the noise level, which grows with the brightness. It is measured from the frames if the image comes from a stack, otherwise estimated from the image.</source>
+        <translation>降低像素噪声。强度相对于噪声水平，而噪声随亮度增大。若图像来自堆栈，噪声由各帧测得，否则由图像估计。</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+55"/>
+        <source>Maps the full range of the data to the 256 grey levels of a display. The result is in display values, 0 to 255. With the automatic input window every image is scaled by itself, so black level and gain do not show; a fixed window keeps images comparable (plateau equalisation and CLAHE still adapt to the picture).</source>
+        <translation>将数据的全部范围映射到显示器的 256 级灰度。结果为 0 到 255 的显示值。使用自动输入窗口时，每幅图像单独缩放，因此黑电平和增益不会体现出来；固定窗口使图像之间可比较（平台直方图均衡和 CLAHE 仍会随画面自适应）。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Percentile stretch</source>
         <translation>百分位拉伸</translation>
     </message>
@@ -4744,12 +5409,27 @@ click or drag with the spectrum tool to keep one.</source>
         <translation>把每个像素的取整误差传给相邻像素（误差扩散）。</translation>
     </message>
     <message>
-        <location line="+615"/>
+        <location line="+184"/>
+        <source>This is not a set of image processing settings.</source>
+        <translation>这不是一组图像处理设置。</translation>
+    </message>
+    <message>
+        <location line="+621"/>
+        <source>Skipped: needs a single frame of a stack</source>
+        <translation>已跳过：需要堆栈中的单帧</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>%1 frames averaged; about %2 % of the temporal noise is left</source>
+        <translation>已平均 %1 帧；时域噪声约剩 %2 %</translation>
+    </message>
+    <message>
+        <location line="+20"/>
         <source>Subtracted %1 DN</source>
         <translation>已减去 %1 DN</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+56"/>
         <source>%1 pixels corrected (%2 %)</source>
         <translation>已校正 %1 个像素（%2 %）</translation>
     </message>
@@ -4759,42 +5439,57 @@ click or drag with the spectrum tool to keep one.</source>
         <translation>已替换 %1 行、%2 列</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>Gain × %1</source>
         <translation>增益 × %1</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Noise σ about %1, then %2</source>
-        <translation>噪声 σ 约 %1，处理后 %2</translation>
+        <location line="+70"/>
+        <source>Noise σ about %1 DN; about %2 % is left in flat areas</source>
+        <translation>噪声 σ 约 %1 DN；平坦区域约剩 %2 %</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+2"/>
+        <source>Noise σ %1 DN (dark) to %2 DN (bright), measured from the frames; about %3 % is left in flat areas</source>
+        <translation>噪声 σ：%1 DN（暗处）至 %2 DN（亮处），由各帧测得；平坦区域约剩 %3 %</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Noise σ %1 DN (dark) to %2 DN (bright), estimated from the image; about %3 % is left in flat areas</source>
+        <translation>噪声 σ：%1 DN（暗处）至 %2 DN（亮处），由图像估计；平坦区域约剩 %3 %</translation>
+    </message>
+    <message>
+        <location line="+53"/>
         <source>Range %1 to %2 DN kept</source>
         <translation>保持范围 %1 至 %2 DN</translation>
     </message>
     <message>
-        <location line="+196"/>
+        <location line="+201"/>
         <source>%1-bit input: divided by %2</source>
         <translation>%1 位输入：除以 %2</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+44"/>
         <source>Input window %1 to %2 DN</source>
         <translation>输入窗口 %1 至 %2 DN</translation>
     </message>
     <message>
-        <location line="+165"/>
+        <location line="+168"/>
         <source>%1 grey levels</source>
         <translation>%1 个灰度级</translation>
     </message>
     <message>
-        <location line="+90"/>
+        <location line="+193"/>
+        <source>(automatic, so black level and gain do not change the picture; set a fixed input window to see them)</source>
+        <translation>（自动窗口，因此黑电平和增益不会改变画面；如需体现，请设置固定输入窗口）</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Skipped: turn on tone mapping first</source>
         <translation>已跳过：请先开启色调映射</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+40"/>
         <source>Ordinary scene</source>
         <translation>普通场景</translation>
     </message>

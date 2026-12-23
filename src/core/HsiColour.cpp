@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 namespace iat::hsi {
@@ -287,13 +288,27 @@ QVector<double> xyzMatrix(const SpectralResponse& r, double sigmaNm, double alph
     return M;
 }
 
-QVector<double> rgbMatrix(const Cube& cube, const QVector<double>& M, const ColourSettings& s,
+QVector<double> rgbMatrix(const Cube& cube, const QVector<double>& xyz, const ColourSettings& s,
                           const SpectralResponse& response, QVector<double>* whiteOut)
 {
     const int B = cube.bands();
-    if (cube.isNull() || M.size() != 3 * B)
+    if (cube.isNull() || xyz.size() != 3 * B)
         return {};
+    QVector<double> M = xyz;
+    // What a flat (white) spectrum gives in every channel of this cube.
+    QVector<double> flat(B, 1.0);
+    if (response.bands() == B) {
+        for (int b = 0; b < B; ++b)
+            flat[b] = std::accumulate(response.qe[b].begin(), response.qe[b].end(), 0.0);
+        if (cube.units == QLatin1String("reflectance")) {
+            for (int c = 0; c < 3; ++c)
+                for (int b = 0; b < B; ++b)
+                    M[c * B + b] *= flat[b];
+            flat.fill(1.0);
+        }
+    }
     const qsizetype N = cube.planeSize();
+    // False for a pixel with an empty band.
     auto xyzAt = [&](qsizetype p, double out[3]) {
         out[0] = out[1] = out[2] = 0.0;
         for (int b = 0; b < B; ++b) {
@@ -302,26 +317,29 @@ QVector<double> rgbMatrix(const Cube& cube, const QVector<double>& M, const Colo
             out[1] += M[B + b] * v;
             out[2] += M[2 * B + b] * v;
         }
+        return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
     };
     double w[3] = {0, 0, 0};
     switch (s.whiteBalance) {
     case WhiteBalance::GrayWorld: {
         double x[3];
+        qint64 n = 0;
         for (qsizetype p = 0; p < N; ++p) {
-            xyzAt(p, x);
+            if (!xyzAt(p, x))
+                continue;
             for (int c = 0; c < 3; ++c)
                 w[c] += x[c];
+            ++n;
         }
         for (double& v : w)
-            v /= double(N);
+            v /= double(std::max<qint64>(1, n));
         break;
     }
     case WhiteBalance::WhitePatch: {
         std::vector<double> Y(static_cast<size_t>(N));
         double x[3];
         for (qsizetype p = 0; p < N; ++p) {
-            xyzAt(p, x);
-            Y[size_t(p)] = x[1];
+            Y[size_t(p)] = xyzAt(p, x) ? x[1] : std::numeric_limits<double>::quiet_NaN();
         }
         const double t = percentileOf(Y, s.whitePercentile);
         qint64 n = 0;
@@ -344,26 +362,23 @@ QVector<double> rgbMatrix(const Cube& cube, const QVector<double>& M, const Colo
         qint64 n = 0;
         for (int yy = area.top(); yy <= area.bottom(); ++yy)
             for (int xx = area.left(); xx <= area.right(); ++xx) {
-                xyzAt(qsizetype(yy) * cube.cols() + xx, x);
+                if (!xyzAt(qsizetype(yy) * cube.cols() + xx, x))
+                    continue;
                 for (int c = 0; c < 3; ++c)
                     w[c] += x[c];
                 ++n;
             }
         for (double& v : w)
-            v /= double(n);
+            v /= double(std::max<qint64>(1, n));
         break;
     }
     case WhiteBalance::Flat: {
         // Pipeline response to a flat spectrum: M · (A · 1).
         if (response.bands() != B)
             return {};
-        for (int b = 0; b < B; ++b) {
-            double a = 0.0;
-            for (double q : response.qe[b])
-                a += q;
+        for (int b = 0; b < B; ++b)
             for (int c = 0; c < 3; ++c)
-                w[c] += M[c * B + b] * a;
-        }
+                w[c] += M[c * B + b] * flat[b];
         break;
     }
     }

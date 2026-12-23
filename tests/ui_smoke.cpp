@@ -17,9 +17,11 @@
 #include "core/Processing.h"
 #include "io/ImageFileReader.h"
 #include "io/MatFileReader.h"
+#include "io/MatFileWriter.h"
 #include "core/Hsi.h"
 #include "io/HsiCubeIo.h"
 #include "ui/AboutDialog.h"
+#include "ui/CalibrationDialog.h"
 #include "ui/HsiWorkspace.h"
 #include "ui/ImportImageDialog.h"
 #include "ui/MosaicLayoutDialog.h"
@@ -43,6 +45,8 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -261,6 +265,57 @@ static void testHyperspectral(MainWindow& w, ModeSwitch* sw, const QString& expo
         hw->setViewMode(HsiWorkspace::ViewMode::Gallery);
         const bool gallerySize = hw->displayedImage().width() == 4 * 20 + 3 * 2;
         check(allViews && mosaicSize && gallerySize, "every view mode shows an image (mosaic, band, all bands, …)");
+    }
+
+    // Problems stay on show in the workspace, not only in the status bar.
+    {
+        const hsi::Cube before = hw->cube();
+        check(hw->problem().isEmpty(), "no problem shown while all is well");
+        hw->exportSpectraDialog();  // must not ask for a file name
+        const bool noSpectra = hw->problem().contains(QLatin1String("no spectra"));
+        check(!hw->loadFile(out("does_not_exist.tif")) && !hw->problem().isEmpty() && noSpectra,
+              "a file that can't be read, and nothing to export: shown above the image");
+        hw->setReferenceFrame(false, Image2D(20, 20), QStringLiteral("too small"));
+        waitUntilIdle(w, 30000);
+        auto* bar = hw->findChild<QFrame*>(QStringLiteral("hsiProblem"));
+        check(bar && bar->isVisible() && hw->problem().contains(QLatin1String("previous cube"))
+                  && hw->cube().data() == before.data(),
+              "a dark frame of the wrong size: the message says the previous cube is still shown");
+        hw->clearReferenceFrame(false);
+        waitUntilIdle(w, 30000);
+        check(!hw->problem().contains(QLatin1String("previous cube")) && hw->cube().data() == before.data(),
+              "removing the frame solves it");
+        if (bar)
+            bar->findChild<QToolButton*>()->click();
+        check(hw->problem().isEmpty() && bar && !bar->isVisible(), "the message can be dismissed");
+    }
+
+    // Kept areas stay on the same part of the sensor when the cube's resolution changes.
+    {
+        hw->addRoi(QRect(2, 3, 4, 5), QStringLiteral("Moves along"));
+        hsi::ProcessingSettings ps;
+        ps.reflectance = true;
+        ps.whiteReference = QRect(12, 2, 4, 4);
+        hw->setProcessingSettings(ps);
+        waitUntilIdle(w, 30000);
+        hsi::ExtractOptions o = hw->extractOptions();
+        const hsi::ExtractMethod method = o.method;
+        o.method = hsi::ExtractMethod::Bilinear;
+        hw->setExtractOptions(o);
+        waitUntilIdle(w, 30000);
+        const bool larger = hw->rois().last().rect == QRect(8, 12, 16, 20)
+                            && hw->processingSettings().whiteReference == QRect(48, 8, 16, 16)
+                            && std::abs(hw->cube().at(60, 20, 6) - 1.0) < 1e-3;  // the white half: reflectance 1
+        o.method = method;
+        hw->setExtractOptions(o);
+        waitUntilIdle(w, 30000);
+        check(larger && hw->rois().last().rect == QRect(2, 3, 4, 5)
+                  && hw->processingSettings().whiteReference == QRect(12, 2, 4, 4),
+              "areas and white reference follow a change of resolution, and back");
+        hw->removeRoi(int(hw->rois().size()) - 1);
+        hw->clearWhiteReference();
+        hw->setProcessingSettings(hsi::ProcessingSettings());
+        waitUntilIdle(w, 30000);
     }
 
     // Extraction methods and processing.
@@ -1014,6 +1069,40 @@ int main(int argc, char* argv[])
     SessionTab* second = w.newTab();
     waitUntilIdle(w, 1000);
     check(!second->lightPanel()->hasImage() && w.currentTab() == second, "new tab starts empty");
+    {
+        auto* data = w.findChild<QAction*>(QStringLiteral("exportData"));
+        w.statusBar()->clearMessage();
+        if (data)
+            data->trigger();  // nothing to save: a message, no file dialog
+        check(data && data->shortcut() == QKeySequence(QStringLiteral("Ctrl+S"))
+                  && w.statusBar()->currentMessage().contains(QLatin1String("no image to save")),
+              "File menu: Ctrl+S on an empty tab says there is nothing to save");
+
+        // Clicking the empty panel asks for files, like the Load… button.
+        ImagePanel light(PanelRole::Light), calibrated(PanelRole::Calibrated);
+        int requests = 0;
+        for (ImagePanel* p : {&light, &calibrated}) {
+            QObject::connect(p, &ImagePanel::loadRequested, p, [&requests] { ++requests; });
+            p->resize(700, 700);
+            p->show();
+        }
+        auto clickEmpty = [](ImagePanel& p) {
+            auto* zone = p.findChild<QLabel*>(QStringLiteral("dropZone"));
+            if (!zone)
+                return;
+            const QPointF c = zone->rect().center();
+            QMouseEvent press(QEvent::MouseButtonPress, c, zone->mapToGlobal(c), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, c, zone->mapToGlobal(c), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(zone, &press);
+            QCoreApplication::sendEvent(zone, &release);
+        };
+        clickEmpty(light);
+        const int onLight = requests;
+        clickEmpty(calibrated);
+        light.showBusy(QStringLiteral("Reading…"));
+        clickEmpty(light);
+        check(onLight == 1 && requests == 1, "a click on an empty panel opens files; not while reading or in Calibrated");
+    }
     check(second->layoutMode() == LayoutMode::Single && sw->mode() == LayoutMode::Single
               && tab->layoutMode() == LayoutMode::Triple,
           "a new tab is in single image mode; the first tab keeps three panels");
@@ -1038,6 +1127,26 @@ int main(int argc, char* argv[])
               "dropping a .mat file onto Light frames loads it");
         check(!dropFiles(second->lightPanel(), {light, dark}, false), "two .mat files at once are refused");
         check(dropFiles(second->calibratedPanel(), {light}, false), "Calibrated frames accepts one dropped file");
+    }
+    {
+        // A tab closed by mistake comes back as it was.
+        auto* tabs = w.findChild<QTabWidget*>();
+        auto* reopen = w.findChild<QAction*>(QStringLiteral("reopenTab"));
+        const bool offAtFirst = reopen && !reopen->isEnabled();
+        const Image2D image = second->lightPanel()->image();
+        w.closeTab(1);
+        waitUntilIdle(w, 1000);
+        const bool closed = tabs->count() == 1 && reopen && reopen->isEnabled();
+        w.reopenTab();
+        waitUntilIdle(w, 1000);
+        check(offAtFirst && closed && tabs->count() == 2 && w.currentTab() == second && second->isVisible()
+                  && sameImage(second->lightPanel()->image(), image) && sw->mode() == LayoutMode::Triple && !reopen->isEnabled(),
+              "Reopen closed tab brings back the tab with its image and layout");
+        auto* busy = w.findChild<QProgressBar*>(QStringLiteral("busyBar"));
+        check(busy && !busy->isVisible(), "no busy bar while nothing is working");
+        // The minimum height leaves room for the title bar and taskbar of a 1280 × 720 screen.
+        std::printf("  minimum window height %d\n", w.minimumSizeHint().height());
+        check(w.minimumSizeHint().height() <= 660, "the window with three panels fits a 720 pixel high screen");
     }
     w.closeTab(1);
     waitUntilIdle(w, 1000);
@@ -1174,6 +1283,101 @@ int main(int argc, char* argv[])
         check(cp->frameCount() == 0 && near(cp->meanStd().mean, 1270.75), "restored: light frame 1 - mean dark");
     }
 
+    if (useFixtures) {
+        // ---- the optional calibration window
+        std::printf("calibration window\n");
+        using Extra = CalibrationDialog::Extra;
+        const ImageStack lightMat = MatFileReader::read(light).imageStacks().first().data;
+        const ImageStack darkMat = MatFileReader::read(dark).imageStacks().first().data;
+        const Image2D plain = cp->image();
+        const double plainNoise = cp->noise();
+        auto* button = cp->findChild<QToolButton*>(QStringLiteral("calibrationButton"));
+        check(button && button->isVisible() && !tab->calibrationSettings().enabled
+                  && !lp->findChild<QToolButton*>(QStringLiteral("calibrationButton")),
+              "Calibration… on the calibrated panel only; off by default");
+        if (button)
+            button->click();
+        QCoreApplication::processEvents();
+        CalibrationDialog* cd = tab->calibrationDialog();
+        auto* enabled = cd->findChild<QCheckBox*>(QStringLiteral("calibrationEnabled"));
+        auto* status = cd->findChild<QLabel*>(QStringLiteral("calibrationStatus"));
+        check(cd->isVisible() && enabled && !enabled->isChecked() && sameImage(cp->image(), plain),
+              "the button opens a window; nothing changes yet");
+
+        // Flat: twice as sensitive in the left half; one dead pixel.
+        QTemporaryDir maps;
+        Image2D flat(8, 6, 3000.0), defect(8, 6, 0.0);
+        for (int r = 0; r < 6; ++r)
+            for (int c = 0; c < 8; ++c)
+                flat.data()[r * 8 + c] = 50.0 + (c < 4 ? 2000.0 : 1000.0);
+        defect.data()[7] = 1.0;  // a corner: its neighbours have other values
+        MatFileWriter fw, dw, mw;
+        const bool written = fw.addImage(QStringLiteral("flat"), flat) && fw.save(maps.filePath(QStringLiteral("flat.mat")))
+                             && dw.addImage(QStringLiteral("fd"), Image2D(8, 6, 50.0)) && dw.save(maps.filePath(QStringLiteral("fd.mat")))
+                             && mw.addImage(QStringLiteral("map"), defect) && mw.save(maps.filePath(QStringLiteral("map.mat")));
+        tab->loadExtra(Extra::Flat, {maps.filePath(QStringLiteral("flat.mat"))});
+        tab->loadExtra(Extra::FlatDark, {maps.filePath(QStringLiteral("fd.mat"))});
+        tab->loadExtra(Extra::DefectMap, {maps.filePath(QStringLiteral("map.mat"))});
+        waitUntilIdle(w, 60000);
+        check(written && cd->findChild<QLabel*>(QStringLiteral("flatInfo"))->text().contains(QLatin1String("flat.mat"))
+                  && sameImage(cp->image(), plain),
+              "flat frames, their dark and a defect map load; still light - dark");
+
+        // Pixels next to the step in this tiny flat would count as defects.
+        cd->findChild<QDoubleSpinBox*>(QStringLiteral("calibrationThreshold"))->setValue(100.0);
+        if (enabled)
+            enabled->click();
+        waitUntilIdle(w, 60000);
+        std::printf("  %s | %s\n", qPrintable(cp->sourceInfo()), qPrintable(status->text().replace(QLatin1Char('\n'), QLatin1Char(' '))));
+        const Image2D on = cp->image();
+        check(!on.isNull() && near(on.at(1, 1), plain.at(1, 1) * 0.75) && near(on.at(7, 1), plain.at(7, 1) * 1.5)
+                  && !near(on.at(7, 0), plain.at(7, 0) * 1.5) && std::isfinite(on.at(7, 0)),
+              "ticked: flat field applied, the mapped pixel repaired");
+        check(cp->sourceInfo().contains(QLatin1String("flat field")) && status->text().contains(QLatin1String("repaired: 1")),
+              "the panel and the window say what was applied");
+        check(cp->noise() > 0.0 && !near(cp->noise(), plainNoise), "the noise includes the flat field gain");
+
+        tab->exportTo(cp, ExportKind::StackMat, out("corrected_all.mat"));
+        tab->exportTo(cp, ExportKind::FrameMat, out("corrected.mat"));
+        waitUntilIdle(w, 60000);
+        const MatFileContents ca = MatFileReader::read(out("corrected_all.mat"));
+        const MatFileContents co = MatFileReader::read(out("corrected.mat"));
+        check(ca.ok() && variable(ca, "calibrated").data.frameCount() == 4
+                  && sameImage(variable(ca, "calibrated").data.frame(lp->currentFrame()), on)
+                  && variable(ca, "flat_gain").data.frame(0).width() == 8 && variable(ca, "defect_map").data.frame(0).at(7, 0) == 1.0,
+              "all frames export with the corrections, gain and defect map");
+        check(co.ok() && sameImage(variable(co, "calibrated_frame").data.frame(0), on), "so does the image on display");
+        if (!shot.isEmpty()) {
+            QString s = shot;
+            s.replace(QLatin1String(".png"), QLatin1String("_calibration.png"));
+            cd->grab().save(s);
+            s.replace(QLatin1String("_calibration.png"), QLatin1String("_calibration_panels.png"));
+            w.grab().save(s);
+        }
+        // Saturated pixels become NaN.
+        cd->findChild<QDoubleSpinBox*>(QStringLiteral("calibrationLevel"))->setValue(1500.0);
+        waitUntilIdle(w, 60000);
+        check(std::isnan(cp->image().at(7, 5)) && std::isfinite(cp->image().at(0, 0)) && std::isfinite(cp->meanStd().mean),
+              "saturated pixels are marked and left out of the statistics");
+
+        // Frames of another size are refused, with the reason.
+        const MatVariable small = MatFileReader::read(QStringLiteral(IAT_TEST_DATA_DIR "/bigendian.mat")).imageStacks().value(0);
+        tab->loadExtra(Extra::Flat, {QStringLiteral(IAT_TEST_DATA_DIR "/bigendian.mat")});
+        waitUntilIdle(w, 60000);
+        check(small.data.rows() == 3 && status->text().contains(QLatin1String("size differs")) && cp->hasImage(),
+              "flat frames of another size are not used, and the window says why");
+
+        tab->clearExtra(Extra::Flat);
+        tab->clearExtra(Extra::FlatDark);
+        tab->clearExtra(Extra::DefectMap);
+        if (enabled)
+            enabled->click();
+        waitUntilIdle(w, 60000);
+        check(sameImage(cp->image(), plain) && near(cp->noise(), plainNoise), "unticked: exactly light - dark again");
+        cd->close();
+        QCoreApplication::processEvents();
+    }
+
     // ---- image processing pipeline of a panel
     std::printf("image processing\n");
     {
@@ -1193,7 +1397,7 @@ int main(int argc, char* argv[])
         QCoreApplication::processEvents();
         PipelineDialog* dlg = lp->pipelineDialog();
         const auto nodes = dlg->findChildren<QWidget*>(QRegularExpression(QStringLiteral("^stageNode_")));
-        check(dlg->isVisible() && nodes.size() == int(isp::stages().size()) && nodes.size() == 10
+        check(dlg->isVisible() && nodes.size() == int(isp::stages().size()) && nodes.size() == 11
                   && !dlg->findChild<QWidget*>(QStringLiteral("stageNode_white_balance"))
                   && dlg->windowTitle().contains(lp->title()),
               "the button opens the pipeline: one node per stage (no white balance)");
@@ -1297,6 +1501,75 @@ int main(int argc, char* argv[])
         check(lp->isProcessed() && lp->displayLow() == rawLow && lp->displayHigh() == rawHigh
                   && lp->processingSummary().startsWith(QLatin1String("Defect pixels")),
               "preset 'Sensor clean-up only': still DN, display range kept");
+
+        // Undo and redo in the pipeline window.
+        {
+            const isp::Pipeline cleanup = lp->pipeline();
+            dlg->setStageEnabled(isp::StageId::Sharpen, true);
+            const isp::Pipeline sharpened = lp->pipeline();
+            dlg->resetAll();
+            const bool reset = !lp->pipeline().isActive();
+            dlg->undo();
+            const bool backOnce = lp->pipeline() == sharpened;
+            dlg->undo();
+            const bool backTwice = lp->pipeline() == cleanup && dlg->canRedo();
+            dlg->redo();
+            check(reset && backOnce && backTwice && lp->pipeline() == sharpened, "Undo brings back what Reset all removed; Redo");
+            dlg->undo();
+            waitUntilIdle(w, 60000);
+        }
+
+        // Settings to a file and the clipboard, and back.
+        {
+            const isp::Pipeline before = lp->pipeline();
+            QString error;
+            const bool saved = dlg->saveSettings(out("settings.iatpipeline"), &error);
+            dlg->copySettings();
+            dlg->resetAll();
+            const bool loaded = dlg->loadSettings(out("settings.iatpipeline"), &error) && lp->pipeline() == before;
+            dlg->undo();
+            const bool undone = !lp->pipeline().isActive();
+            const bool pasted = cp->pipelineDialog()->pasteSettings(&error) && cp->pipeline() == before;
+            QApplication::clipboard()->setText(QStringLiteral("something else"));
+            const bool refused = !dlg->pasteSettings(&error) && !error.isEmpty() && !lp->pipeline().isActive();
+            check(saved && loaded && undone, "settings saved to a file and loaded again, as one undo step");
+            check(pasted && refused, "settings copied to another panel; other text is refused");
+            cp->pipelineDialog()->resetAll();
+            dlg->loadSettings(out("settings.iatpipeline"), &error);
+            waitUntilIdle(w, 60000);
+        }
+
+        // Every frame processed, with a fixed window taken from the display.
+        {
+            const isp::Pipeline before = lp->pipeline();
+            dlg->resetAll();
+            dlg->setStageEnabled(StageId::ToneMap, true);
+            waitUntilIdle(w, 60000);
+            const Image2D automatic = lp->image();
+            dlg->setStageValue(StageId::ToneMap, "window", 1.0);
+            waitUntilIdle(w, 60000);
+            double worst = 0.0;
+            for (qsizetype i = 0; i < automatic.pixelCount(); ++i)
+                worst = std::max(worst, std::abs(automatic.constData()[i] - lp->image().constData()[i]));
+            check(lp->pipeline().value(StageId::ToneMap, "win_white") > lp->pipeline().value(StageId::ToneMap, "win_black") && worst < 0.5,
+                  "a fixed input window starts from the automatic one: the picture stays");
+            const Image2D shown = lp->image();
+            tab->exportTo(lp, ExportKind::ProcessedStackMat, out("light_processed_all.mat"));
+            waitUntilIdle(w, 120000);
+            const MatFileContents pa = MatFileReader::read(out("light_processed_all.mat"));
+            const MatVariable all = variable(pa, "light_processed");
+            check(pa.ok() && all.data.frameCount() == lp->frameCount() && sameImage(all.data.frame(lp->currentFrame()), shown)
+                      && textLength(pa, "processing_settings") > 0,
+                  "all frames, processed: the same as on display, with the settings");
+            dlg->resetAll();
+            dlg->setStageEnabled(StageId::Temporal, true);
+            waitUntilIdle(w, 60000);
+            check(lp->isProcessed() && !sameImage(lp->image(), lp->rawImage()), "temporal denoising uses the other frames of the stack");
+            QString error;
+            dlg->loadSettings(out("settings.iatpipeline"), &error);
+            waitUntilIdle(w, 60000);
+            check(lp->pipeline() == before, "and back to the settings from before");
+        }
 
         // A/B: a divider across the image, unprocessed left, processed right.
         {

@@ -62,6 +62,52 @@ std::vector<double> boxMean(const std::vector<double>& in, int rows, int cols, i
     return out;
 }
 
+// As boxMean, but the mean of the valid pixels of the window only (0 if it
+// has none). `weight` is boxMean of the valid mask (1 or 0) and `in` must be
+// 0 at the pixels that are not valid.
+std::vector<double> maskedBoxMean(const std::vector<double>& in, const std::vector<double>& weight, int rows, int cols, int r)
+{
+    std::vector<double> out = boxMean(in, rows, cols, r);
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i] = weight[i] > 1e-9 ? out[i] / weight[i] : 0.0;
+    return out;
+}
+
+// Noise covariance between the bands from differences of horizontally
+// adjacent pixels (var(a − b) = 2 σ² for independent noise). Only right for
+// data that was not interpolated. Empty if there is too little data.
+QVector<double> differenceNoise(const Cube& cube)
+{
+    const int B = cube.bands(), rows = cube.rows(), cols = cube.cols();
+    const int step = std::max(1, int(std::sqrt(double(cube.planeSize()) / 250000.0)));
+    QVector<double> cov(B * B, 0.0), d(B);
+    qint64 count = 0;
+    for (int y = 0; y < rows; y += step)
+        for (int x = 0; x + 1 < cols; x += step) {
+            bool finite = true;
+            for (int b = 0; b < B; ++b) {
+                d[b] = double(cube.at(x, y, b)) - cube.at(x + 1, y, b);
+                finite = finite && std::isfinite(d[b]);
+            }
+            if (!finite)
+                continue;
+            for (int i = 0; i < B; ++i)
+                for (int j = 0; j <= i; ++j)
+                    cov[i * B + j] += d[i] * d[j];
+            ++count;
+        }
+    if (count < B * 4)
+        return {};
+    for (int i = 0; i < B; ++i)
+        for (int j = 0; j <= i; ++j)
+            cov[j * B + i] = cov[i * B + j] = cov[i * B + j] / (2.0 * double(count));
+    return cov;
+}
+
+// Mean of (1 − f)² + f² over the interpolation positions f = 0, ¼, ½, ¾: how
+// much bilinear interpolation reduces the noise variance along one axis.
+constexpr double kBilinearNoise = 0.6875;
+
 // Keys cubic convolution kernel (a = −0.5, as MATLAB's imresize 'bicubic').
 double cubicWeight(double t)
 {
@@ -228,6 +274,7 @@ Cube Cube::withSameMetadata(int rows, int cols) const
     c.wavelengths = wavelengths;
     c.units = units;
     c.history = history;
+    c.whiteLevel = whiteLevel;
     return c;
 }
 
@@ -260,17 +307,55 @@ float sampleBilinear(const float* plane, int rows, int cols, double x, double y)
 
 double msbScale(const Image2D& raw, int bitDepth)
 {
-    if (bitDepth <= 0 || bitDepth >= 16 || raw.isNull())
+    return msbScale(QVector<Image2D>{raw}, bitDepth);
+}
+
+double msbScale(const QVector<Image2D>& frames, int bitDepth)
+{
+    if (bitDepth <= 0 || bitDepth >= 16)
         return 1.0;
     double maxValue = -std::numeric_limits<double>::infinity();
-    for (qsizetype i = 0; i < raw.pixelCount(); ++i)
-        if (std::isfinite(raw.constData()[i]))
-            maxValue = std::max(maxValue, raw.constData()[i]);
+    for (const Image2D& raw : frames)
+        for (qsizetype i = 0; i < raw.pixelCount(); ++i)
+            if (std::isfinite(raw.constData()[i]))
+                maxValue = std::max(maxValue, raw.constData()[i]);
     return maxValue > std::ldexp(1.0, bitDepth) - 1.0 ? std::ldexp(1.0, -(16 - bitDepth)) : 1.0;
 }
 
-ExtractResult extract(const Image2D& rawIn, const ExtractOptions& o)
+qint64 fillEmptyMosaicPixels(Image2D& mosaic)
 {
+    const int w = mosaic.width(), h = mosaic.height();
+    const Image2D src = mosaic;
+    double* dst = nullptr;
+    qint64 filled = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (std::isfinite(src.at(x, y)))
+                continue;
+            double sum = 0.0;
+            int n = 0;
+            for (int dy = -kPattern; dy <= kPattern; dy += kPattern)
+                for (int dx = -kPattern; dx <= kPattern; dx += kPattern) {
+                    const int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h || !std::isfinite(src.at(xx, yy)))
+                        continue;
+                    sum += src.at(xx, yy);
+                    ++n;
+                }
+            if (n == 0)
+                continue;
+            if (!dst)
+                dst = mosaic.data();
+            dst[qsizetype(y) * w + x] = sum / n;
+            ++filled;
+        }
+    return filled;
+}
+
+ExtractResult extract(const Image2D& rawInput, const ExtractOptions& o)
+{
+    Image2D rawIn = rawInput;
+    const qint64 filled = fillEmptyMosaicPixels(rawIn);
     ExtractResult result;
     if (!o.layout.isValid()) {
         result.error = QCoreApplication::translate("iat::hsi", "The mosaic layout must contain every channel 1–16 exactly once.");
@@ -285,6 +370,9 @@ ExtractResult extract(const Image2D& rawIn, const ExtractOptions& o)
     if (nR != rawIn.height() || nC != rawIn.width())
         result.notes << QCoreApplication::translate("iat::hsi", "Cropped from %1 × %2 to %3 × %4 (a multiple of 4).")
                             .arg(rawIn.height()).arg(rawIn.width()).arg(nR).arg(nC);
+
+    if (filled > 0)
+        result.notes << QCoreApplication::translate("iat::hsi", "%1 empty pixels filled from neighbours of the same channel.").arg(filled);
 
     // Scale (MSB-aligned data), black level, clipping.
     double maxValue = -std::numeric_limits<double>::infinity();
@@ -318,6 +406,7 @@ ExtractResult extract(const Image2D& rawIn, const ExtractOptions& o)
                     dst[qsizetype(i) * w + j] = raw[size_t(kPattern * i + r) * nC + kPattern * j + c];
         }
 
+    QVector<double> noise = differenceNoise(sub);
     Cube cube;
     switch (o.method) {
     case ExtractMethod::Subsample:
@@ -335,10 +424,26 @@ ExtractResult extract(const Image2D& rawIn, const ExtractOptions& o)
                 for (int j = 0; j < w; ++j)
                     dst[qsizetype(i) * w + j] = sampleBilinear(src, h, w, j + dx, i + dy);
         });
+        // Every band is interpolated at one position: its noise shrinks by
+        // the root of the summed squared weights.
+        if (!noise.isEmpty()) {
+            std::array<double, kBands> f{};
+            for (int b = 0; b < kBands; ++b) {
+                int r, c;
+                o.layout.positionOf(b + 1, r, c);
+                auto axis = [](double d) { return (1.0 - std::abs(d)) * (1.0 - std::abs(d)) + d * d; };
+                f[size_t(b)] = std::sqrt(axis((1.5 - r) / kPattern) * axis((1.5 - c) / kPattern));
+            }
+            for (int i = 0; i < kBands; ++i)
+                for (int j = 0; j < kBands; ++j)
+                    noise[i * kBands + j] *= f[size_t(i)] * f[size_t(j)];
+        }
         break;
     }
     case ExtractMethod::Bilinear:
     case ExtractMethod::Ppid: {
+        for (double& v : noise)
+            v *= kBilinearNoise * kBilinearNoise;  // both axes; PPID is close to this
         cube = Cube(nR, nC, kBands);
         std::vector<float> ppi;
         if (o.method == ExtractMethod::Ppid) {
@@ -396,6 +501,7 @@ ExtractResult extract(const Image2D& rawIn, const ExtractOptions& o)
         break;
     }
     }
+    cube.noiseCovariance = noise;
     cube.history << QStringLiteral("extracted from %1 × %2 raw mosaic, layout [%3], black level %4, %5")
                         .arg(nR).arg(nC).arg(o.layout.toString()).arg(o.blackLevel).arg(methodName(o.method));
     result.cube = cube;
@@ -413,6 +519,7 @@ Cube toReflectance(const Cube& cube, const QRect& whiteRef, double whiteReflecta
         return cube;
     Cube out = cube;
     out.detach();  // before the threads write to it
+    QVector<double> factors(cube.bands(), 0.0);
     for (int b = 0; b < cube.bands(); ++b) {
         double sum = 0.0;
         qint64 n = 0;
@@ -427,10 +534,15 @@ Cube toReflectance(const Cube& cube, const QRect& whiteRef, double whiteReflecta
             }
         const double mean = n > 0 ? sum / n : 0.0;
         const float f = mean > 0.0 ? float(whiteReflectance / mean) : 0.0f;
+        factors[b] = f;
         float* dst = out.band(b);
         for (qsizetype i = 0; i < cube.planeSize(); ++i)
             dst[i] = src[i] * f;
     }
+    if (const int B = cube.bands(); out.noiseCovariance.size() == qsizetype(B) * B)
+        for (int i = 0; i < B; ++i)
+            for (int j = 0; j < B; ++j)
+                out.noiseCovariance[i * B + j] *= factors[i] * factors[j];
     out.units = QStringLiteral("reflectance");
     out.history << QStringLiteral("reflectance: divided by the mean of rows %1-%2, columns %3-%4 (reference reflectance %5)")
                        .arg(area.top() + 1).arg(area.bottom() + 1).arg(area.left() + 1).arg(area.right() + 1)
@@ -471,6 +583,7 @@ Cube gaussianBlur(const Cube& cube, double sigma)
                 dst[qsizetype(y) * cols + x] = float(s);
             }
     });
+    out.noiseCovariance.clear();
     out.history << QStringLiteral("anti-aliasing: Gaussian low-pass, sigma %1 px").arg(sigma);
     return out;
 }
@@ -483,18 +596,29 @@ Cube guidedDenoise(const Cube& cube, int radius, double eps)
     const size_t n = size_t(rows) * cols;
     const Image2D guideImage = cube.meanImage();
     std::vector<double> I(guideImage.constData(), guideImage.constData() + n);
-    const std::vector<double> meanI = boxMean(I, rows, cols, radius);
+    // The guide is NaN where any band is: those pixels take no part.
+    std::vector<double> valid(n, 1.0);
+    size_t validCount = n;
+    for (size_t i = 0; i < n; ++i)
+        if (!std::isfinite(I[i])) {
+            I[i] = valid[i] = 0.0;
+            --validCount;
+        }
+    if (validCount == 0)
+        return cube;
+    const std::vector<double> weight = boxMean(valid, rows, cols, radius);
+    const std::vector<double> meanI = maskedBoxMean(I, weight, rows, cols, radius);
     std::vector<double> II(n);
     for (size_t i = 0; i < n; ++i)
         II[i] = I[i] * I[i];
-    const std::vector<double> meanII = boxMean(II, rows, cols, radius);
+    const std::vector<double> meanII = maskedBoxMean(II, weight, rows, cols, radius);
     double gMean = 0.0, gVar = 0.0;
     for (double v : I)
         gMean += v;
-    gMean /= double(n);
-    for (double v : I)
-        gVar += (v - gMean) * (v - gMean);
-    gVar /= double(n);
+    gMean /= double(validCount);
+    for (size_t i = 0; i < n; ++i)
+        gVar += valid[i] * (I[i] - gMean) * (I[i] - gMean);
+    gVar /= double(validCount);
     const double epsAbs = std::max(eps * gVar, 1e-12);
 
     Cube out = cube;
@@ -502,23 +626,28 @@ Cube guidedDenoise(const Cube& cube, int radius, double eps)
     parallelFor(cube.bands(), [&](int b) {
         const float* src = cube.band(b);
         std::vector<double> p(src, src + n), Ip(n);
-        for (size_t i = 0; i < n; ++i)
+        for (size_t i = 0; i < n; ++i) {
+            if (valid[i] == 0.0)
+                p[i] = 0.0;
             Ip[i] = I[i] * p[i];
-        const std::vector<double> meanP = boxMean(p, rows, cols, radius);
-        const std::vector<double> meanIp = boxMean(Ip, rows, cols, radius);
+        }
+        const std::vector<double> meanP = maskedBoxMean(p, weight, rows, cols, radius);
+        const std::vector<double> meanIp = maskedBoxMean(Ip, weight, rows, cols, radius);
         std::vector<double> a(n), bb(n);
         for (size_t i = 0; i < n; ++i) {
             const double varI = meanII[i] - meanI[i] * meanI[i];
             const double covIp = meanIp[i] - meanI[i] * meanP[i];
-            a[i] = covIp / (varI + epsAbs);
-            bb[i] = meanP[i] - a[i] * meanI[i];
+            a[i] = valid[i] * covIp / (varI + epsAbs);
+            bb[i] = valid[i] * (meanP[i] - a[i] * meanI[i]);
         }
-        const std::vector<double> meanA = boxMean(a, rows, cols, radius);
-        const std::vector<double> meanB = boxMean(bb, rows, cols, radius);
+        const std::vector<double> meanA = maskedBoxMean(a, weight, rows, cols, radius);
+        const std::vector<double> meanB = maskedBoxMean(bb, weight, rows, cols, radius);
         float* dst = out.band(b);
         for (size_t i = 0; i < n; ++i)
-            dst[i] = float(meanA[i] * I[i] + meanB[i]);
+            if (valid[i] != 0.0)
+                dst[i] = float(meanA[i] * I[i] + meanB[i]);
     });
+    out.noiseCovariance.clear();
     out.history << QStringLiteral("denoise: guided filter (guide: mean of all bands), radius %1, eps %2").arg(radius).arg(eps);
     return out;
 }
@@ -542,26 +671,24 @@ MnfModel fitMnf(const Cube& cube)
     // Use at most about 250 000 pixels for the statistics.
     const qsizetype total = cube.planeSize();
     const int step = std::max(1, int(std::sqrt(double(total) / 250000.0)));
-    QVector<double> mean(B, 0.0), cov(B * B, 0.0), ncov(B * B, 0.0);
-    qint64 count = 0, ncount = 0;
-    QVector<double> v(B), d(B);
+    const QVector<double> ncov = cube.noiseCovariance.size() == qsizetype(B) * B ? cube.noiseCovariance : differenceNoise(cube);
+    if (ncov.isEmpty())
+        return m;
+    QVector<double> mean(B, 0.0), cov(B * B, 0.0);
+    qint64 count = 0;
+    QVector<double> v(B);
     for (int y = 0; y < rows; y += step)
         for (int x = 0; x + 1 < cols; x += step) {
             bool finite = true;
             for (int b = 0; b < B; ++b) {
                 v[b] = cube.at(x, y, b);
-                d[b] = v[b] - cube.at(x + 1, y, b);
-                finite = finite && std::isfinite(v[b]) && std::isfinite(d[b]);
+                finite = finite && std::isfinite(v[b]) && std::isfinite(double(cube.at(x + 1, y, b)));
             }
             if (!finite)
                 continue;
             for (int b = 0; b < B; ++b)
                 mean[b] += v[b];
             ++count;
-            for (int i = 0; i < B; ++i)
-                for (int j = 0; j <= i; ++j)
-                    ncov[i * B + j] += d[i] * d[j];
-            ++ncount;
         }
     if (count < B * 4)
         return m;
@@ -583,9 +710,7 @@ MnfModel fitMnf(const Cube& cube)
     for (int i = 0; i < B; ++i)
         for (int j = 0; j <= i; ++j) {
             cov[i * B + j] /= double(count);
-            ncov[i * B + j] /= 2.0 * double(ncount);  // var(a − b) = 2 σ² for independent noise
             cov[j * B + i] = cov[i * B + j];
-            ncov[j * B + i] = ncov[i * B + j];
         }
     m.lower = linalg::cholesky(ncov, B);
     if (m.lower.isEmpty())
@@ -650,6 +775,7 @@ Cube mnfDenoise(const Cube& cube, int keep)
             }
         }
     });
+    out.noiseCovariance.clear();
     out.history << QStringLiteral("denoise: MNF, kept %1 of %2 components").arg(keep).arg(B);
     return out;
 }
@@ -707,6 +833,7 @@ Cube toAbsorbance(const Cube& cube)
         for (qsizetype i = 0; i < out.planeSize(); ++i)
             d[i] = std::isfinite(d[i]) ? float(-std::log10(std::max(double(d[i]), 1e-6))) : d[i];
     }
+    out.noiseCovariance.clear();
     out.units = QStringLiteral("absorbance");
     out.history << QStringLiteral("absorbance: -log10(value)");
     return out;
@@ -809,6 +936,7 @@ Cube normaliseSpectra(const Cube& cube, SpectralNormalisation method)
         }
     });
     static const char* names[] = {"", "SNV", "MSC (mean spectrum as reference)", "unit length", "unit area", "unit maximum"};
+    out.noiseCovariance.clear();
     out.units = QStringLiteral("normalised");
     out.history << QStringLiteral("normalisation: %1").arg(QLatin1String(names[int(method)]));
     return out;
@@ -866,6 +994,7 @@ Cube savitzkyGolay(const Cube& cube, int window, int polynomial, int derivative)
             }
         }
     });
+    out.noiseCovariance.clear();
     if (derivative > 0)
         out.units = QStringLiteral("derivative");
     out.history << QStringLiteral("Savitzky-Golay: window %1, polynomial %2, derivative %3%4")

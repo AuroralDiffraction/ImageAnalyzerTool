@@ -35,6 +35,8 @@ add_library(iacore STATIC
     src/core/ImageStack.h       src/core/ImageStack.cpp
     src/core/Histogram.h        src/core/Histogram.cpp
     src/core/Processing.h       src/core/Processing.cpp
+    src/core/NoiseModel.h       src/core/NoiseModel.cpp
+    src/core/Calibration.h      src/core/Calibration.cpp
     src/core/Isp.h              src/core/Isp.cpp
     src/core/Hsi.h              src/core/Hsi.cpp
     src/core/HsiLinalg.h        src/core/HsiLinalg.cpp
@@ -78,6 +80,7 @@ add_library(iaui STATIC
     src/ui/ImportImageDialog.h  src/ui/ImportImageDialog.cpp
     src/ui/MosaicLayoutDialog.h src/ui/MosaicLayoutDialog.cpp
     src/ui/CorrectionDialog.h   src/ui/CorrectionDialog.cpp
+    src/ui/CalibrationDialog.h  src/ui/CalibrationDialog.cpp
 )
 target_link_libraries(iaui PUBLIC iacore Qt6::Widgets Qt6::Concurrent)
 

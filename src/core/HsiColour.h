@@ -53,8 +53,10 @@ QVector<double> xyzMatrix(const SpectralResponse& response, double sigmaNm, doub
 // 3 × B matrix (row-major) from channel values to linear sRGB, including the
 // white balance (Bradford adaptation from the scene white to D65) for this
 // cube: a 3 × bands matrix. `xyz` is xyzMatrix(); `response` is
-// needed for WhiteBalance::Flat only. Empty on failure. `whiteXyz`, if
-// given, receives the scene white (Y = 1).
+// needed for WhiteBalance::Flat and for reflectance cubes: there each channel
+// was divided by its response to white, which the matrix (made for channel
+// signals) puts back, for an equal-energy illuminant. Empty on failure.
+// `whiteXyz`, if given, receives the scene white (Y = 1).
 QVector<double> rgbMatrix(const Cube& cube, const QVector<double>& xyz, const ColourSettings& settings,
                           const SpectralResponse& response, QVector<double>* whiteXyz = nullptr);
 

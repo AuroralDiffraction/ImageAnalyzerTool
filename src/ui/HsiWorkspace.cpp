@@ -8,6 +8,7 @@
 #include "ui/ScorePlot.h"
 #include "core/Processing.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -29,6 +30,7 @@
 #include <QMessageBox>
 #include <QTabWidget>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
@@ -110,6 +112,7 @@ struct HsiWorkspace::JobResult {
     QString error;
     QStringList notes;
     bool extracted = false;
+    int sensorPixels = 0;  // per cube pixel, if extracted
 };
 
 // ---------------------------------------------------------------------------
@@ -171,11 +174,41 @@ HsiWorkspace::HsiWorkspace(QWidget* parent)
     auto* cl = new QVBoxLayout(centre);
     cl->setContentsMargins(0, 0, 0, 0);
     cl->addWidget(buildViewBar());
+    // Problems, in place and until solved (hidden otherwise).
+    m_problemBar = new QFrame(centre);
+    m_problemBar->setObjectName(QStringLiteral("hsiProblem"));
+    m_problemBar->setStyleSheet(QStringLiteral("QFrame#hsiProblem { background: #fdecea; border: 1px solid #d32f2f; border-radius: 4px; }"
+                                               "QFrame#hsiProblem QLabel, QFrame#hsiProblem QToolButton { color: #8a1c1c; }"));
+    {
+        auto* pl = new QHBoxLayout(m_problemBar);
+        pl->setContentsMargins(10, 5, 5, 5);
+        m_problemLabel = new QLabel(m_problemBar);
+        m_problemLabel->setWordWrap(true);
+        m_problemLabel->setTextFormat(Qt::PlainText);
+        m_problemLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        auto* dismiss = new QToolButton(m_problemBar);
+        dismiss->setText(QStringLiteral("✕"));
+        dismiss->setAutoRaise(true);
+        dismiss->setToolTip(tr("Hide this message"));
+        dismiss->setAccessibleName(tr("Hide this message"));
+        connect(dismiss, &QToolButton::clicked, this, [this] {
+            clearProblem(false);
+            clearProblem(true);
+        });
+        pl->addWidget(m_problemLabel, 1);
+        pl->addWidget(dismiss, 0, Qt::AlignTop);
+    }
+    m_problemBar->hide();
+    cl->addWidget(m_problemBar);
     m_centre = new QStackedWidget(centre);
     m_dropHint = new QLabel(tr("Drop a raw 4 × 4 mosaic here (TIFF, PNG or .mat), or a cube (ENVI .hdr, .mat),\n"
-                               "or use “Import from workspace” to take the image or calibrated image of a tab.\n\n"
-                               "A spectral response file (.mat with lambda and QE_percent, or .csv) can be dropped too."),
+                               "or click here to choose a file (Ctrl+L).\n\n"
+                               "“Import from workspace…” takes the image or calibrated image of a tab.\n\n"
+                               "A spectral response (.mat with lambda and QE_percent, or .csv) and a sensor profile\n"
+                               "(.iatsensor) can be dropped too."),
                             m_centre);
+    m_dropHint->setCursor(Qt::PointingHandCursor);
+    m_dropHint->installEventFilter(this);  // a click opens the file dialog
     m_dropHint->setAlignment(Qt::AlignCenter);
     m_dropHint->setWordWrap(true);
     m_dropHint->setForegroundRole(QPalette::PlaceholderText);
@@ -327,7 +360,7 @@ QWidget* HsiWorkspace::buildSourceGroup()
     auto* l = new QVBoxLayout(g);
     auto* row = new QVBoxLayout;
     auto* open = new QPushButton(tr("Open file…"), g);
-    open->setToolTip(tr("A raw mosaic (TIFF, PNG, JPEG, .mat), a cube (ENVI .hdr, .mat) or a spectral response file"));
+    open->setToolTip(tr("A raw mosaic (TIFF, PNG, JPEG, .mat), a cube (ENVI .hdr, .mat), a spectral response file or a sensor profile"));
     auto* import = new QPushButton(tr("Import from workspace…"), g);
     import->setToolTip(tr("Use the single image, light or dark frames, or calibrated image of an open tab"));
     row->addWidget(open);
@@ -715,6 +748,12 @@ QWidget* HsiWorkspace::buildViewBar()
                                     "Zoom, pan and the mouse pointer follow in all of them."));
     l->addWidget(m_paneCountCombo);
     l->addStretch(1);
+    // In a small window (1280 pixels) the two long lists give way; their
+    // popups stay wide enough for the texts.
+    for (QComboBox* c : {m_viewMode, m_toolCombo}) {
+        c->setMinimumWidth(100);
+        c->view()->setMinimumWidth(c->sizeHint().width());
+    }
     auto* refreshAllButton = new QToolButton(bar);
     refreshAllButton->setObjectName(QStringLiteral("hsiRefreshAll"));
     refreshAllButton->setIcon(icons::icon(icons::Glyph::Refresh));
@@ -1057,6 +1096,33 @@ void HsiWorkspace::report(const QString& message)
     emit statusMessage(message);
 }
 
+void HsiWorkspace::showProblem(const QString& message, bool fromJob)
+{
+    (fromJob ? m_jobProblem : m_actionProblem) = message;
+    updateProblemBar();
+    report(message);
+}
+
+void HsiWorkspace::clearProblem(bool fromJob)
+{
+    (fromJob ? m_jobProblem : m_actionProblem).clear();
+    updateProblemBar();
+}
+
+QString HsiWorkspace::problem() const
+{
+    QStringList lines{m_actionProblem, m_jobProblem};
+    lines.removeAll(QString());
+    return lines.join(QLatin1Char('\n'));
+}
+
+void HsiWorkspace::updateProblemBar()
+{
+    const QString text = problem();
+    m_problemLabel->setText(text);
+    m_problemBar->setVisible(!text.isEmpty());
+}
+
 QString HsiWorkspace::lastDir() const
 {
     return QSettings().value(QStringLiteral("hsi/lastDir"), QDir::homePath()).toString();
@@ -1076,7 +1142,7 @@ void HsiWorkspace::openFileDialog()
 {
     const QString path = QFileDialog::getOpenFileName(
         this, tr("Open a raw mosaic, a cube or a spectral response"), lastDir(),
-        tr("Hyperspectral files (*.tif *.tiff *.png *.jpg *.jpeg *.mat *.hdr *.img *.csv *.txt);;All files (*)"));
+        tr("Hyperspectral files (*.tif *.tiff *.png *.jpg *.jpeg *.mat *.hdr *.img *.csv *.txt *.iatsensor);;All files (*)"));
     if (!path.isEmpty())
         loadFile(path);
 }
@@ -1089,12 +1155,16 @@ bool HsiWorkspace::loadFile(const QString& path)
     QApplication::setOverrideCursor(Qt::WaitCursor);
     auto restore = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
 
+    clearProblem();
+
+    if (suffix == QLatin1String("iatsensor"))
+        return loadSensorProfile(path);
     if (isResponseCandidate(path))
         return loadResponse(path);
     if (isCubeFile(path)) {
         const CubeFile f = readCube(path);
         if (!f.ok()) {
-            report(f.error);
+            showProblem(f.error);
             return false;
         }
         m_sourceName = QFileInfo(path).completeBaseName();
@@ -1105,7 +1175,7 @@ bool HsiWorkspace::loadFile(const QString& path)
     if (suffix == QLatin1String("mat")) {
         const MatFileContents c = MatFileReader::read(path);
         if (!c.ok()) {
-            report(c.error);
+            showProblem(c.error);
             return false;
         }
         bool hasResponse = false, hasCube = false;
@@ -1119,7 +1189,7 @@ bool HsiWorkspace::loadFile(const QString& path)
         if (hasCube) {
             const CubeFile f = readMat(path);
             if (!f.ok()) {
-                report(f.error);
+                showProblem(f.error);
                 return false;
             }
             m_sourceName = QFileInfo(path).completeBaseName();
@@ -1131,7 +1201,7 @@ bool HsiWorkspace::loadFile(const QString& path)
             return loadResponse(path);
         const QList<MatVariable> stacks = c.imageStacks();
         if (stacks.isEmpty()) {
-            report(tr("%1 holds no image.").arg(name));
+            showProblem(tr("%1 holds no image.").arg(name));
             return false;
         }
         const MatVariable& v = stacks.first();
@@ -1144,7 +1214,7 @@ bool HsiWorkspace::loadFile(const QString& path)
     }
     const ImageFrame f = ImageFileReader::read(path);
     if (!f.ok()) {
-        report(f.error);
+        showProblem(f.error);
         return false;
     }
     m_sourceName = QFileInfo(path).completeBaseName();
@@ -1168,6 +1238,7 @@ bool HsiWorkspace::importCandidate(const ImportCandidate& c)
 {
     if (c.image.isNull())
         return false;
+    clearProblem();
     QString tab = c.tabName;
     tab.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_-]+")), QStringLiteral("_"));
     m_sourceName = tab;
@@ -1192,6 +1263,7 @@ void HsiWorkspace::setCube(const Cube& cube, const QString& description)
     m_watcher->waitForFinished();
     m_mosaic = Image2D();
     m_fromMosaic = false;
+    m_sensorPixels = 0;
     m_cubeLayout.reset();
     m_sourceInfo = description;
     m_sourceLabel->setText(description);
@@ -1355,7 +1427,7 @@ void HsiWorkspace::startJob()
     const bool correctNow = m_needCorrect || extractNow || m_cubeRaw.isNull();
     const ExtractOptions eo = extractOptions();
     if (extractNow && !eo.layout.isValid()) {
-        report(tr("The mosaic layout is not valid: every channel 1–16 must appear exactly once."));
+        showProblem(tr("The mosaic layout is not valid: every channel 1–16 must appear exactly once."), true);
         return;
     }
     m_needExtract = false;
@@ -1365,19 +1437,27 @@ void HsiWorkspace::startJob()
     const Cube baseRaw = m_cubeRaw;
     const ReferenceFrames frames = m_frames;
     const SpectralCorrection correction = m_correction;
-    const ProcessingSettings ps = processingSettings();
+    // The full-resolution methods have 4 × 4 times as many pixels: drawn areas
+    // stay on the same part of the sensor (see onJobFinished).
+    const bool fullResolution = eo.method == ExtractMethod::Bilinear || eo.method == ExtractMethod::Ppid;
+    const int sensorPixels = extractNow ? (fullResolution ? 1 : kPattern) : m_sensorPixels;
+    ProcessingSettings ps = processingSettings();
+    ps.whiteReference = rescaled(ps.whiteReference, m_sensorPixels, sensorPixels);
     const QVector<double> wl = wavelengths();
     m_running = true;
     m_watcher->setFuture(QtConcurrent::run([=] {
         JobResult r;
+        r.sensorPixels = sensorPixels;
         if (extractNow) {
             Image2D m = mosaic;
             ExtractOptions o = eo;
             bool reflectance = false;
+            QVector<double> whiteLevel;
             if (frames.any()) {
                 // Frames and image in the same units first (MSB-aligned data shifted down).
-                auto scaled = [&](const Image2D& img) {
-                    const double f = msbScale(img, eo.bitDepth);
+                // One decision for all: a dim dark frame does not show its alignment.
+                const double f = msbScale(QVector<Image2D>{mosaic, frames.dark, frames.white}, eo.bitDepth);
+                auto scaled = [f](const Image2D& img) {
                     if (f == 1.0 || img.isNull())
                         return img;
                     Image2D out(img.width(), img.height());
@@ -1385,16 +1465,18 @@ void HsiWorkspace::startJob()
                         out.data()[i] = img.constData()[i] * f;
                     return out;
                 };
-                ReferenceFrames f = frames;
-                f.dark = scaled(frames.dark);
-                f.white = scaled(frames.white);
-                const FrameCorrection fc = applyReferenceFrames(scaled(mosaic), f);
+                ReferenceFrames rf = frames;
+                rf.dark = scaled(frames.dark);
+                rf.white = scaled(frames.white);
+                const FrameCorrection fc = applyReferenceFrames(scaled(mosaic), rf);
                 if (!fc.ok()) {
                     r.error = fc.error;
                     return r;
                 }
                 m = fc.image;
                 reflectance = fc.reflectance;
+                if (reflectance)
+                    whiteLevel = channelMeans(fc.whiteSignal, eo.layout);
                 r.notes << fc.notes;
                 o.bitDepth = 0;
                 if (!frames.dark.isNull())
@@ -1406,8 +1488,10 @@ void HsiWorkspace::startJob()
                 return r;
             }
             r.extractedCube = e.cube;
-            if (reflectance)
+            if (reflectance) {
                 r.extractedCube.units = QStringLiteral("reflectance");
+                r.extractedCube.whiteLevel = whiteLevel;
+            }
             if (frames.any())
                 r.extractedCube.history.prepend(r.notes.join(QLatin1Char(' ')));
             r.notes << e.notes;
@@ -1434,13 +1518,28 @@ void HsiWorkspace::onJobFinished()
     const JobResult r = m_watcher->result();
     m_running = false;
     if (!r.error.isEmpty()) {
-        report(r.error);
+        showProblem(m_cube.isNull() ? r.error : tr("%1 The view still shows the previous cube.").arg(r.error), true);
+        m_needExtract = m_fromMosaic;  // it is still to be done: the next change tries again
     } else {
+        clearProblem(true);
         const bool sizeChanged = r.extracted || r.raw.rows() != m_cubeRaw.rows() || r.raw.cols() != m_cubeRaw.cols()
                                  || r.raw.bands() != m_cubeRaw.bands() || r.processed.rows() != m_cube.rows()
                                  || r.processed.cols() != m_cube.cols();
         if (r.extracted)
             m_cubeLayout = extractOptions().layout;
+        if (r.extracted && r.sensorPixels != m_sensorPixels) {
+            for (Roi& roi : m_rois)
+                roi.rect = rescaled(roi.rect, m_sensorPixels, r.sensorPixels);
+            for (QRect* area : {&m_whiteRef, &m_colourRef, &m_similarityArea})
+                *area = rescaled(*area, m_sensorPixels, r.sensorPixels);
+            m_sensorPixels = r.sensorPixels;
+        }
+        if (m_haveSharedView && !m_cube.isNull() && r.processed.cols() > 0) {
+            // The zoom is per cube pixel: the views stay where they are.
+            const double f = double(r.processed.cols()) / m_cube.cols();
+            m_sharedView.zoom /= f;
+            m_sharedView.center *= f;
+        }
         m_cubeExtracted = r.extractedCube;
         m_cubeRaw = r.raw;
         m_cube = r.processed;
@@ -1453,6 +1552,15 @@ void HsiWorkspace::onJobFinished()
         startJob();
     }
     updateBusy();
+}
+
+QRect HsiWorkspace::rescaled(const QRect& r, int from, int to)
+{
+    if (r.isEmpty() || from == to || from <= 0 || to <= 0)
+        return r;
+    const double f = double(from) / to;
+    return QRect(QPoint(int(std::floor(r.left() * f)), int(std::floor(r.top() * f))),
+                 QPoint(int(std::ceil((r.right() + 1) * f)) - 1, int(std::ceil((r.bottom() + 1) * f)) - 1));
 }
 
 void HsiWorkspace::showBusyIndicator(bool on)
@@ -1476,6 +1584,14 @@ bool HsiWorkspace::busyIndicatorVisible() const
 
 bool HsiWorkspace::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_dropHint && event->type() == QEvent::MouseButtonRelease) {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton && m_dropHint->rect().contains(mouse->pos()))
+            openFileDialog();
+        return true;
+    }
+    if (watched == m_dropHint && event->type() == QEvent::MouseButtonPress)
+        return true;  // so the release comes here too
     if (watched == m_viewGrid && event->type() == QEvent::Resize && m_busyOverlay->isVisible())
         showBusyIndicator(true);  // keep it centred
     if (event->type() == QEvent::MouseButtonPress && m_paneCount > 1)
@@ -1629,9 +1745,10 @@ void HsiWorkspace::loadResponseDialog()
 bool HsiWorkspace::loadResponse(const QString& path)
 {
     rememberDir(path);
+    clearProblem();
     const ResponseFile f = hsi::loadResponse(path);
     if (!f.ok()) {
-        report(f.error);
+        showProblem(f.error);
         return false;
     }
     m_response = f.response;
@@ -2132,7 +2249,17 @@ QImage HsiWorkspace::renderMode(ViewMode mode, const Cube& cube, bool forCompare
             return img;
         }
         double scale = useGiven ? st->rgbScale : 0.0;
-        const QImage img = renderRgb(cube, m, m_exposure->value(), &scale);
+        // The unprocessed cube may hold signals where the processed one holds
+        // reflectance: that needs its own matrix.
+        QVector<double> own;
+        if (cube.units != m_cube.units && !m_xyz.isEmpty() && !m_response.isNull()) {
+            ColourSettings cs = colourSettings();
+            cs.reference = m_colourRef;
+            if (cs.whiteBalance == WhiteBalance::Reference && cs.reference.isEmpty())
+                cs.whiteBalance = WhiteBalance::GrayWorld;
+            own = rgbMatrix(cube, m_xyz, cs, effectiveResponse());
+        }
+        const QImage img = renderRgb(cube, own.isEmpty() ? m : own, m_exposure->value(), &scale);
         if (st && !useGiven)
             st->rgbScale = scale;
         return img;
@@ -2892,7 +3019,10 @@ bool HsiWorkspace::exportCube(const QString& path, CubeFormat format, SampleType
         ok = writeMultiPageTiff(c, path, type, &err);
     if (error)
         *error = err;
-    report(ok ? tr("Saved %1").arg(QDir::toNativeSeparators(format == CubeFormat::Envi ? enviHeaderPath(path) : path)) : err);
+    if (ok)
+        report(tr("Saved %1").arg(QDir::toNativeSeparators(format == CubeFormat::Envi ? enviHeaderPath(path) : path)));
+    else
+        showProblem(err);
     return ok;
 }
 
@@ -2921,7 +3051,10 @@ bool HsiWorkspace::exportView(const QString& path)
         img = out;
     }
     const bool ok = !img.isNull() && img.save(path);
-    report(ok ? tr("Saved %1").arg(QDir::toNativeSeparators(path)) : tr("Could not save %1").arg(QDir::toNativeSeparators(path)));
+    if (ok)
+        report(tr("Saved %1").arg(QDir::toNativeSeparators(path)));
+    else
+        showProblem(tr("Could not save %1").arg(QDir::toNativeSeparators(path)));
     return ok;
 }
 
@@ -2951,14 +3084,18 @@ bool HsiWorkspace::exportSpectra(const QString& path, QString* error)
         ok = writeSpectraCsv(path, m_cube.hasWavelengths() ? m_cube.wavelengths : QVector<double>(), out, &err);
     if (error)
         *error = err;
-    report(ok ? tr("Saved %1").arg(QDir::toNativeSeparators(path)) : err);
+    if (ok)
+        report(tr("Saved %1").arg(QDir::toNativeSeparators(path)));
+    else
+        showProblem(err);
     return ok;
 }
 
 void HsiWorkspace::exportCubeDialog()
 {
+    clearProblem();
     if (m_cube.isNull()) {
-        report(tr("There is no cube to save."));
+        showProblem(tr("There is no cube to save."));
         return;
     }
     const CubeFormat format = CubeFormat(m_exportFormat->currentIndex());
@@ -2977,8 +3114,11 @@ void HsiWorkspace::exportCubeDialog()
 
 void HsiWorkspace::exportViewDialog()
 {
-    if (m_shown.isNull())
+    clearProblem();
+    if (m_shown.isNull()) {
+        showProblem(tr("There is no view to save yet."));
         return;
+    }
     static const char* suffixes[] = {"_mosaic", "_band", "_bands", "_sRGB", "_falsecolour", "_pca", "_index", "_similar", "_classes", "_matches"};
     QString name = baseName() + QLatin1String(suffixes[int(viewMode())]);
     if (viewMode() == ViewMode::Band)
@@ -2991,8 +3131,19 @@ void HsiWorkspace::exportViewDialog()
     exportView(path);
 }
 
+bool HsiWorkspace::hasSpectra() const
+{
+    return !m_rois.isEmpty() || (m_similarityRef.size() == m_cube.bands() && !m_similarityRef.isEmpty())
+           || (m_clustering.isValid() && m_clustering.labels.size() == m_cube.planeSize());
+}
+
 void HsiWorkspace::exportSpectraDialog()
 {
+    clearProblem();
+    if (!hasSpectra()) {  // before asking for a file name
+        showProblem(tr("There are no spectra to save: keep a point or an area with the spectrum tool first."));
+        return;
+    }
     const QString path = QFileDialog::getSaveFileName(this, tr("Save spectra"),
                                                       QDir(lastDir()).filePath(baseName() + QStringLiteral("_spectra.csv")),
                                                       tr("CSV files (*.csv)"));
@@ -3107,13 +3258,14 @@ void HsiWorkspace::setReferenceFrame(bool white, const Image2D& frame, const QSt
                    .arg(white ? tr("white") : tr("dark")).arg(frame.height()).arg(frame.width())
                    .arg(m_mosaic.height()).arg(m_mosaic.width()));
     if (!m_fromMosaic && !m_cubeExtracted.isNull() && !frame.isNull())
-        report(tr("Reference frames apply to raw mosaics; this cube was opened from a file."));
+        showProblem(tr("Reference frames apply to raw mosaics; this cube was opened from a file."));
     scheduleUpdate(true);
 }
 
 bool HsiWorkspace::loadReferenceFrame(bool white, const QString& path)
 {
     rememberDir(path);
+    clearProblem();
     ImageStack stack;
     QString error;
     if (QFileInfo(path).suffix().compare(QLatin1String("mat"), Qt::CaseInsensitive) == 0) {
@@ -3131,7 +3283,7 @@ bool HsiWorkspace::loadReferenceFrame(bool white, const QString& path)
             error = f.error;
     }
     if (!error.isEmpty()) {
-        report(error);
+        showProblem(error);
         return false;
     }
     const Image2D mean = processing::meanOverFrames(stack);
@@ -3149,6 +3301,7 @@ void HsiWorkspace::importReferenceFrame(bool white)
     dialog.setWindowTitle(white ? tr("White reference frame from workspace") : tr("Dark frame from workspace"));
     if (dialog.exec() != QDialog::Accepted || dialog.selectedIndex() < 0)
         return;
+    clearProblem();
     const ImportCandidate& c = candidates[dialog.selectedIndex()];
     setReferenceFrame(white, c.image, QStringLiteral("%1 · %2").arg(c.tabName, c.imageName));
 }
@@ -3201,16 +3354,20 @@ bool HsiWorkspace::saveSensorProfile(const QString& path)
     p.whiteReflectance = m_corr.whiteReflectance;
     QString error;
     const bool ok = writeSensorProfile(p, path, &error);
-    report(ok ? tr("Saved sensor profile %1").arg(QDir::toNativeSeparators(path)) : error);
+    if (ok)
+        report(tr("Saved sensor profile %1").arg(QDir::toNativeSeparators(path)));
+    else
+        showProblem(error);
     return ok;
 }
 
 bool HsiWorkspace::loadSensorProfile(const QString& path)
 {
+    clearProblem();
     QString error;
     const auto p = readSensorProfile(path, &error);
     if (!p) {
-        report(error);
+        showProblem(error);
         return false;
     }
     rememberDir(path);
@@ -3223,9 +3380,7 @@ bool HsiWorkspace::loadSensorProfile(const QString& path)
     o.method = ExtractMethod(std::clamp(p->method, 0, 3));
     setExtractOptions(o);
     if (!p->responsePath.isEmpty()) {
-        if (QFileInfo::exists(p->responsePath))
-            loadResponse(p->responsePath);
-        else
+        if (!QFileInfo::exists(p->responsePath) || !loadResponse(p->responsePath))
             missing << p->responsePath;
     }
     CorrectionSettings s = m_corr;
@@ -3254,8 +3409,11 @@ bool HsiWorkspace::loadSensorProfile(const QString& path)
         else if (!QFileInfo::exists(fp) || !loadReferenceFrame(white, fp))
             missing << fp;
     }
-    report(missing.isEmpty() ? tr("Sensor profile loaded: %1").arg(QFileInfo(path).fileName())
-                             : tr("Sensor profile loaded; not found: %1").arg(missing.join(QStringLiteral(", "))));
+    if (missing.isEmpty())
+        report(tr("Sensor profile loaded: %1").arg(QFileInfo(path).fileName()));
+    else
+        showProblem(tr("Sensor profile loaded; these files are missing or could not be read: %1")
+                        .arg(missing.join(QStringLiteral(", "))));
     return true;
 }
 
@@ -3276,9 +3434,12 @@ void HsiWorkspace::dragEnterEvent(QDragEnterEvent* event)
 
 void HsiWorkspace::dropEvent(QDropEvent* event)
 {
+    QStringList problems;  // of every file, not only the last one
     for (const QUrl& url : event->mimeData()->urls())
-        if (url.isLocalFile())
-            loadFile(url.toLocalFile());
+        if (url.isLocalFile() && !loadFile(url.toLocalFile()))
+            problems << m_actionProblem;
+    if (!problems.isEmpty())
+        showProblem(problems.join(QLatin1Char('\n')));
     event->acceptProposedAction();
 }
 

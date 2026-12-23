@@ -18,7 +18,9 @@
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -53,7 +55,28 @@ QString fileList(const QStringList& paths)
 struct Stats {
     Image2D mean;
     double noise = std::numeric_limits<double>::quiet_NaN();
+    NoiseModel noiseModel;
 };
+
+// The maps behind a calibrated image, to repeat the calculation.
+bool addCorrections(MatFileWriter& w, const calibration::Maps& maps, const QString& flatFile)
+{
+    bool ok = true;
+    if (!maps.gain.isNull())
+        ok = w.addImage(QStringLiteral("flat_gain"), maps.gain) && w.addString(QStringLiteral("flat_file"), flatFile);
+    if (maps.defectCount > 0) {
+        // Column-major, as MATLAB stores it.
+        const int rows = maps.height, cols = maps.width;
+        QByteArray map(maps.defects.size(), 0);
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < cols; ++c)
+                map[qsizetype(c) * rows + r] = char(maps.defects.at(qsizetype(r) * cols + c));
+        ok = ok && w.addStack(QStringLiteral("defect_map"), ImageStack(rows, cols, 1, ElementType::UInt8, map), QStringLiteral("logical"));
+    }
+    if (maps.saturation > 0.0)
+        ok = ok && w.addScalar(QStringLiteral("saturation_level"), maps.saturation);
+    return ok;
+}
 
 } // namespace
 
@@ -132,6 +155,7 @@ SessionTab::SessionTab(QWidget* parent)
     }
     connect(m_calPanel, &ImagePanel::currentFrameChanged, this, [this] { refreshPanel(Target::Calibrated, false); });
     connect(m_calPanel, &ImagePanel::autoCalibrationRequested, this, &SessionTab::restoreAutoCalibration);
+    connect(m_calPanel, &ImagePanel::calibrationRequested, this, &SessionTab::openCalibrationDialog);
     for (ImagePanel* p : {m_lightPanel, m_darkPanel, m_calPanel}) {
         connect(p, &ImagePanel::exportRequested, this, [this, p](ExportKind kind) { exportFrom(p, kind); });
         connect(p, &ImagePanel::message, this, &SessionTab::statusMessage);
@@ -240,8 +264,8 @@ QList<ImportCandidate> SessionTab::importCandidates(const QString& tabName) cons
         cal = m_cal.shown;
         calInfo = describe(m_cal, m_calPanel);
     } else if (!m_light.shown.isNull() && !m_dark.shown.isNull()) {
-        cal = processing::subtract(m_light.shown, m_dark.shown);
-        calInfo = tr("light − dark · %1 × %2").arg(cal.height()).arg(cal.width());
+        cal = calibratedImage();
+        calInfo = (m_calSettings.enabled ? tr("light − dark, corrected · %1 × %2") : tr("light − dark · %1 × %2")).arg(cal.height()).arg(cal.width());
     }
     if (!cal.isNull())
         out << ImportCandidate{tabName, tr("Calibrated frames"), calInfo, cal};
@@ -381,16 +405,7 @@ void SessionTab::startLoad(Target target, const QStringList& input)
     emit statusMessage(status);
 
     runInBackground<ReadResult>(
-        [paths, isMat] {
-            ReadResult r;
-            r.isMat = isMat;
-            r.paths = paths;
-            if (isMat)
-                r.mat = MatFileReader::read(paths.first());
-            else
-                r.images = ImageFileReader::readSequence(paths);
-            return r;
-        },
+        [paths, isMat] { return readFiles(paths, isMat); },
         [this, target, gen](const ReadResult& r) {
             if (gen != m_generation[int(target)])
                 return;  // a newer load has started, or it was cancelled
@@ -399,7 +414,19 @@ void SessionTab::startLoad(Target target, const QStringList& input)
         });
 }
 
-std::optional<MatVariable> SessionTab::chooseVariable(Target target, const QString& path,
+SessionTab::ReadResult SessionTab::readFiles(const QStringList& paths, bool isMat)
+{
+    ReadResult r;
+    r.isMat = isMat;
+    r.paths = paths;
+    if (isMat)
+        r.mat = MatFileReader::read(paths.first());
+    else
+        r.images = ImageFileReader::readSequence(paths);
+    return r;
+}
+
+std::optional<MatVariable> SessionTab::chooseVariable(const QString& what, const QString& path,
                                                       const MatFileContents& contents)
 {
     const QList<MatVariable> stacks = contents.imageStacks();
@@ -425,7 +452,7 @@ std::optional<MatVariable> SessionTab::chooseVariable(Target target, const QStri
     bool ok = false;
     const QString item = QInputDialog::getItem(
         this, tr("Choose a variable"),
-        tr("%1 contains several arrays.\nWhich one holds the %2?").arg(QFileInfo(path).fileName(), targetName(target)),
+        tr("%1 contains several arrays.\nWhich one holds the %2?").arg(QFileInfo(path).fileName(), what),
         items, 0, false, &ok);
     if (!ok)
         return std::nullopt;
@@ -433,6 +460,14 @@ std::optional<MatVariable> SessionTab::chooseVariable(Target target, const QStri
 }
 
 void SessionTab::onFileRead(Target target, const ReadResult& r)
+{
+    if (std::optional<Source> s = sourceFrom(r, targetName(target)))
+        setSource(target, std::move(*s));
+    else
+        loadFailed(target);
+}
+
+std::optional<SessionTab::Source> SessionTab::sourceFrom(const ReadResult& r, const QString& what)
 {
     Source s;
     s.paths = r.paths;
@@ -442,14 +477,11 @@ void SessionTab::onFileRead(Target target, const ReadResult& r)
             QMessageBox::warning(this, tr("Could not open file"),
                                  QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path), r.mat.error));
             emit statusMessage(tr("Could not open %1").arg(QFileInfo(path).fileName()));
-            loadFailed(target);
-            return;
+            return std::nullopt;
         }
-        const std::optional<MatVariable> chosen = chooseVariable(target, path, r.mat);
-        if (!chosen) {
-            loadFailed(target);
-            return;
-        }
+        const std::optional<MatVariable> chosen = chooseVariable(what, path, r.mat);
+        if (!chosen)
+            return std::nullopt;
         s.stack = chosen->data;
         s.matlabClass = chosen->matlabClass;
         s.info = QStringLiteral("%1 · %2 · %3 %4")
@@ -459,8 +491,7 @@ void SessionTab::onFileRead(Target target, const ReadResult& r)
         if (!seq.ok()) {
             QMessageBox::warning(this, tr("Could not open images"), seq.error);
             emit statusMessage(tr("Could not open the images: %1").arg(seq.error));
-            loadFailed(target);
-            return;
+            return std::nullopt;
         }
         s.stack = seq.data;
         s.paths = seq.paths;  // in frame order
@@ -475,7 +506,7 @@ void SessionTab::onFileRead(Target target, const ReadResult& r)
                                            .arg(seq.format == QLatin1String("image") ? tr("image") : seq.format);
         s.info = QStringLiteral("%1 · %2 %3").arg(names, sizeOf(seq.data), seq.matlabClass);
     }
-    setSource(target, std::move(s));
+    return s;
 }
 
 void SessionTab::loadFailed(Target target)
@@ -493,10 +524,14 @@ void SessionTab::setSource(Target target, Source s)
     const Source& src = source(target);
     ImagePanel* p = panel(target);
     p->setFrameCount(src.frames());  // selects the first frame
-    if (target == Target::Calibrated)
+    if (target == Target::Calibrated) {
         p->setAutoCalibrationOff(true);
+        p->setCalibrationActive(false);  // an image from a file is shown as it is
+    }
     refreshPanel(target, true);
     startStats(target);
+    if (target != Target::Calibrated)
+        prepareCorrections();
     if (target != Target::Calibrated)
         updateCalibrated(true);
 
@@ -521,6 +556,7 @@ void SessionTab::startStats(Target target)
             Stats r;
             r.mean = processing::meanOverFrames(stack);
             r.noise = processing::calculateImageNoise(stack);
+            r.noiseModel = measureNoise(stack);
             return r;
         },
         [this, target, id](const Stats& r) {
@@ -529,6 +565,7 @@ void SessionTab::startStats(Target target)
                 return;  // another file was loaded meanwhile
             src.mean = r.mean;
             src.noise = r.noise;
+            src.noiseModel = r.noiseModel;
             src.statsReady = true;
             if (m_reading[int(target)])
                 return;  // the panel is showing a newer read; keep the values for later
@@ -539,6 +576,10 @@ void SessionTab::startStats(Target target)
                     updateCalibrated(true);
             } else {
                 panel(target)->setNoise(src.noise, src.frames());
+                // An image that is already processed used an estimate of the noise.
+                panel(target)->setProcessingContext(processingContext(target), true);
+                if (target != Target::Calibrated && isAutoCalibration() && m_calPanel->hasImage())
+                    m_calPanel->setProcessingContext(processingContext(Target::Calibrated), true);
             }
             if (src.frames() >= 2)  // one frame has no temporal noise (the panel shows n/a)
                 emit statusMessage(
@@ -584,6 +625,7 @@ void SessionTab::refreshPanel(Target target, bool resetContrast)
         return;
     }
     s.shown = mean ? s.mean : s.stack.frame(p->currentFrame());
+    p->setProcessingContext(processingContext(target));
     p->setImage(s.shown, resetContrast);
     if (s.statsReady)
         p->setNoise(s.noise, s.frames());
@@ -601,9 +643,225 @@ void SessionTab::restoreAutoCalibration()
     m_reading[int(Target::Calibrated)] = false;
     m_cal = Source();
     m_calPanel->setAutoCalibrationOff(false);
+    m_calPanel->setCalibrationActive(m_calSettings.enabled);
     m_calPanel->setFrameCount(0);
     updateCalibrated(true);
     emit statusMessage(tr("Automatic calibration is on: light image − dark image"));
+}
+
+CalibrationDialog* SessionTab::calibrationDialog()
+{
+    if (!m_calDialog) {
+        m_calDialog = new CalibrationDialog(this);
+        m_calDialog->setSettings(m_calSettings);
+        connect(m_calDialog, &CalibrationDialog::settingsChanged, this, &SessionTab::setCalibrationSettings);
+        connect(m_calDialog, &CalibrationDialog::clearRequested, this, &SessionTab::clearExtra);
+        connect(m_calDialog, &CalibrationDialog::loadRequested, this, [this](CalibrationDialog::Extra what) {
+            const bool map = what == CalibrationDialog::Extra::DefectMap;
+            const QStringList paths =
+                openDialog(map ? tr("Open a defect map") : what == CalibrationDialog::Extra::Flat
+                                     ? tr("Open flat frames: one .mat file, or one or more images")
+                                     : tr("Open dark frames for the flat: one .mat file, or one or more images"),
+                           !map);
+            if (!paths.isEmpty())
+                loadExtra(what, paths);
+        });
+        updateCalibrationDialog();
+    }
+    return m_calDialog;
+}
+
+void SessionTab::openCalibrationDialog()
+{
+    CalibrationDialog* d = calibrationDialog();
+    d->show();
+    d->raise();
+    d->activateWindow();
+}
+
+void SessionTab::setCalibrationSettings(const calibration::Settings& settings)
+{
+    if (settings == m_calSettings)
+        return;
+    const bool wasOn = m_calSettings.enabled;
+    m_calSettings = settings;
+    if (m_calDialog)
+        m_calDialog->setSettings(settings);
+    m_calPanel->setCalibrationActive(settings.enabled && m_cal.isNull());
+    if (!wasOn && !settings.enabled)
+        return;  // nothing on display changes
+    prepareCorrections();
+    updateCalibrated(false);
+}
+
+void SessionTab::loadExtra(CalibrationDialog::Extra what, const QStringList& input)
+{
+    const bool map = what == CalibrationDialog::Extra::DefectMap;
+    const FileSelection selection = selectFiles(input, !map);
+    if (!selection.ok()) {
+        QMessageBox::warning(this, tr("Cannot load these files"), selection.error);
+        return;
+    }
+    const QStringList paths = selection.files;
+    const bool isMat = selection.isMat;
+    const int i = int(what);
+    const quint64 gen = ++m_extraGeneration[i];
+    if (m_calDialog)
+        m_calDialog->setLoaded(what, tr("Reading …"));
+    runInBackground<ReadResult>([paths, isMat] { return readFiles(paths, isMat); },
+                                [this, what, i, gen, map](const ReadResult& r) {
+                                    if (gen != m_extraGeneration[i])
+                                        return;
+                                    const QString name = map ? tr("defect map")
+                                                         : what == CalibrationDialog::Extra::Flat
+                                                             ? tr("flat frames")
+                                                             : tr("dark frames for the flat");
+                                    std::optional<Source> s = sourceFrom(r, name);
+                                    if (s) {
+                                        m_extra[i] = std::move(*s);
+                                        m_extra[i].id = ++m_nextSourceId;
+                                        emit statusMessage(tr("Loaded %1: %2").arg(name, m_extra[i].info));
+                                    }
+                                    updateCalibrationDialog();
+                                    if (s && m_calSettings.enabled) {
+                                        prepareCorrections();
+                                        updateCalibrated(false);
+                                    }
+                                });
+}
+
+void SessionTab::clearExtra(CalibrationDialog::Extra what)
+{
+    ++m_extraGeneration[int(what)];  // drops a read that is still running
+    m_extra[int(what)] = Source();
+    updateCalibrationDialog();
+    if (m_calSettings.enabled) {
+        prepareCorrections();
+        updateCalibrated(false);
+    }
+}
+
+void SessionTab::prepareCorrections()
+{
+    const quint64 gen = ++m_prepareGeneration;  // drops a result that is still on its way
+    m_prepared = calibration::Prepared();
+    m_preparedReady = false;
+    if (m_calSettings.enabled && !m_light.isNull() && !m_dark.isNull()) {
+        calibration::Input in;
+        in.settings = m_calSettings;
+        in.light = m_light.stack;
+        in.dark = m_dark.stack;
+        in.flat = m_extra[int(CalibrationDialog::Extra::Flat)].stack;
+        in.flatDark = m_extra[int(CalibrationDialog::Extra::FlatDark)].stack;
+        in.defectMap = m_extra[int(CalibrationDialog::Extra::DefectMap)].isNull()
+                           ? Image2D()
+                           : m_extra[int(CalibrationDialog::Extra::DefectMap)].stack.frame(0);
+        runInBackground<calibration::Prepared>([in] { return calibration::prepare(in); },
+                                               [this, gen](const calibration::Prepared& p) {
+                                                   if (gen != m_prepareGeneration)
+                                                       return;
+                                                   m_prepared = p;
+                                                   m_preparedReady = true;
+                                                   updateCalibrationDialog();
+                                                   updateCalibrated(false);
+                                               });
+    }
+    updateCalibrationDialog();
+}
+
+void SessionTab::updateCalibrationDialog()
+{
+    if (!m_calDialog)
+        return;
+    for (int i = 0; i < 3; ++i) {
+        QStringList files;
+        for (const QString& path : m_extra[i].paths)
+            files << QDir::toNativeSeparators(path);
+        m_calDialog->setLoaded(CalibrationDialog::Extra(i), m_extra[i].info, files.join(QLatin1Char('\n')));
+    }
+    if (!m_calSettings.enabled) {
+        m_calDialog->setStatus(tr("Not in use: the calibrated image is light − dark."), false);
+        return;
+    }
+    if (m_light.isNull() || m_dark.isNull()) {
+        m_calDialog->setStatus(tr("Load light and dark frames first."), false);
+        return;
+    }
+    if (!m_preparedReady) {
+        m_calDialog->setStatus(tr("Calculating …"), false);
+        return;
+    }
+    const calibration::Maps& maps = m_prepared.maps;
+    QStringList parts;
+    parts << (!m_calSettings.flatField   ? tr("Flat field: off")
+              : !maps.gain.isNull()      ? tr("Flat field: applied")
+                                         : tr("Flat field: not applied, no usable flat frames"));
+    if (m_calSettings.repairDefects)
+        parts << tr("Defective pixels repaired: %1").arg(maps.defectCount);
+    if (m_calSettings.markSaturated)
+        parts << (maps.saturation > 0.0 ? tr("Saturated from %1 DN").arg(QString::number(maps.saturation, 'g', 7))
+                                        : tr("Saturation: the frames do not reach the end of a sensor's range"));
+    m_calDialog->setStatus((m_prepared.problems + parts).join(QLatin1Char('\n')), !m_prepared.problems.isEmpty());
+}
+
+Image2D SessionTab::darkToSubtract() const
+{
+    return m_calSettings.enabled && m_preparedReady && m_darkPanel->frameMode() == FrameMode::Mean ? m_prepared.dark
+                                                                                                    : m_dark.shown;
+}
+
+Image2D SessionTab::calibratedImage() const
+{
+    if (m_light.shown.isNull() || m_dark.shown.isNull())
+        return {};
+    if (!m_calSettings.enabled)
+        return processing::subtract(m_light.shown, m_dark.shown);
+    if (!m_preparedReady)
+        return {};
+    return calibration::calibrate(m_light.shown, darkToSubtract(), m_prepared.maps,
+                                  m_lightPanel->frameMode() == FrameMode::Mean ? m_prepared.brightest : Image2D());
+}
+
+calibration::CalibratedStack SessionTab::calibratedStack() const
+{
+    calibration::CalibratedStack s;
+    s.stack = m_light.stack;
+    s.dark = darkToSubtract();
+    if (m_calSettings.enabled)
+        s.maps = m_prepared.maps;
+    return s;
+}
+
+calibration::CalibratedStack SessionTab::framesBehind(Target target) const
+{
+    if (target == Target::Calibrated && m_cal.isNull())
+        return calibratedStack();
+    calibration::CalibratedStack s;
+    s.stack = source(target).stack;
+    return s;
+}
+
+isp::Context SessionTab::processingContext(Target target, int frame) const
+{
+    isp::Context c;
+    const bool calculated = target == Target::Calibrated && m_cal.isNull();
+    const Source& s = calculated ? m_light : source(target);
+    const ImagePanel* p = calculated ? m_lightPanel : panel(target);
+    const bool mean = frame < 0 && p->frameMode() == FrameMode::Mean;
+    c.noise = s.noiseModel;
+    if (mean)
+        c.noise = c.noise.reduced(1.0 / std::max(1, s.frames()));
+    if (calculated) {
+        const Image2D dark = darkToSubtract();
+        const double level = processing::calculateImageStats(dark).mean;
+        if (std::isfinite(level))
+            c.noise = c.noise.shifted(-level);
+    }
+    if (!mean) {
+        const int at = frame >= 0 ? frame : p->currentFrame();
+        c.neighbour = [frames = framesBehind(target), at](int offset) { return frames.frame(at + offset); };
+    }
+    return c;
 }
 
 QString SessionTab::calibrationDescription() const
@@ -614,14 +872,29 @@ QString SessionTab::calibrationDescription() const
     const QString dark = m_darkPanel->frameMode() == FrameMode::Mean
                              ? tr("mean of %1").arg(countOf(m_dark.frames(), tr("dark frame"), tr("dark frames")))
                              : tr("dark frame %1 of %2").arg(m_darkPanel->currentFrame() + 1).arg(m_dark.frames());
-    return QStringLiteral("%1 − %2").arg(light, dark);
+    QString text = QStringLiteral("%1 − %2").arg(light, dark);
+    if (m_calSettings.enabled && m_preparedReady) {
+        if (!m_prepared.maps.gain.isNull())
+            text += tr(" · flat field");
+        if (m_prepared.maps.defectCount > 0)
+            text += tr(" · %1 pixels repaired").arg(m_prepared.maps.defectCount);
+        if (m_prepared.maps.saturation > 0.0)
+            text += tr(" · saturated pixels marked");
+        if (!m_prepared.problems.isEmpty())
+            text += QStringLiteral(" · ⚠ ") + m_prepared.problems.first();
+    }
+    return text;
 }
 
 QString SessionTab::calibrationFormula(bool wholeStack) const
 {
     // MATLAB notation, ASCII only, for the exported .mat files.
+    const bool corrected = m_calSettings.enabled && m_preparedReady;
+    const QString master = !corrected || m_calSettings.master == calibration::MasterMethod::Mean ? QStringLiteral("mean(dark, 3)")
+                           : m_calSettings.master == calibration::MasterMethod::Median ? QStringLiteral("median(dark, 3)")
+                                                                                       : QStringLiteral("mean_without_outliers(dark, 3)");
     const QString dark = m_darkPanel->frameMode() == FrameMode::Mean
-                             ? QStringLiteral("mean(dark, 3)")
+                             ? master
                              : QStringLiteral("dark(:, :, %1)").arg(m_darkPanel->currentFrame() + 1);
     QString light;
     if (wholeStack)
@@ -630,7 +903,15 @@ QString SessionTab::calibrationFormula(bool wholeStack) const
         light = QStringLiteral("mean(light, 3)");
     else
         light = QStringLiteral("light(:, :, %1)").arg(m_lightPanel->currentFrame() + 1);
-    return QStringLiteral("%1 - %2").arg(light, dark);
+    const QString difference = QStringLiteral("%1 - %2").arg(light, dark);
+    if (!corrected)
+        return difference;
+    QString text = m_prepared.maps.gain.isNull() ? difference : QStringLiteral("(%1) .* flat_gain").arg(difference);
+    if (m_prepared.maps.defectCount > 0)
+        text += QStringLiteral("; pixels in defect_map replaced by the mean of their neighbours");
+    if (m_prepared.maps.saturation > 0.0)
+        text += QStringLiteral("; NaN where light or dark >= saturation_level");
+    return text;
 }
 
 void SessionTab::updateCalibrated(bool resetContrast)
@@ -678,8 +959,13 @@ void SessionTab::updateCalibrated(bool resetContrast)
         return;
     }
 
-    const Image2D calibrated = processing::subtract(lightImage, darkImage);
+    if (m_calSettings.enabled && !m_preparedReady) {
+        m_calPanel->showBusy(tr("Preparing the calibration …"));
+        return;
+    }
+    const Image2D calibrated = calibratedImage();
     m_calPanel->setSourceInfo(calibrationDescription());
+    m_calPanel->setProcessingContext(processingContext(Target::Calibrated));
     m_calPanel->setImage(calibrated, resetContrast || !m_calPanel->hasImage());
 
     if (m_calNoiseValid && currentNoiseKey() == m_calNoiseKey) {
@@ -696,6 +982,7 @@ SessionTab::NoiseKey SessionTab::currentNoiseKey() const
     key.light = m_light.id;
     key.dark = m_dark.id;
     key.darkFrame = m_darkPanel->frameMode() == FrameMode::Mean ? -1 : m_darkPanel->currentFrame();
+    key.corrections = m_calSettings.enabled ? m_prepareGeneration : 0;
     return key;
 }
 
@@ -710,7 +997,11 @@ void SessionTab::startCalibratedNoise()
 {
     if (!isAutoCalibration() || m_light.isNull())
         return;
-    const Image2D dark = m_dark.shown;
+    const bool corrected = m_calSettings.enabled;
+    if (corrected && !m_preparedReady)
+        return;  // updateCalibrated() asks again when they are ready
+    const Image2D dark = darkToSubtract();
+    const calibration::Maps maps = m_prepared.maps;
     const ImageStack stack = m_light.stack;
     if (dark.isNull() || dark.width() != stack.cols() || dark.height() != stack.rows())
         return;
@@ -723,7 +1014,9 @@ void SessionTab::startCalibratedNoise()
     }
 
     runInBackground<double>(
-        [stack, dark] { return processing::calculateImageNoise(stack, dark); },
+        [stack, dark, maps, corrected] {
+            return corrected ? calibration::calibratedNoise(stack, maps) : processing::calculateImageNoise(stack, dark);
+        },
         [this, key, frames](double noise) {
             if (!(key == currentNoiseKey()))
                 return;  // the light stack or the dark image has changed since
@@ -744,7 +1037,7 @@ QString SessionTab::defaultExportName(ImagePanel* panel, ExportKind kind) const
     auto frameTag = [](const ImagePanel* p) {
         return QStringLiteral("frame%1").arg(p->currentFrame() + 1, 3, 10, QLatin1Char('0'));
     };
-    const bool stack = kind == ExportKind::StackMat;
+    const bool stack = kind == ExportKind::StackMat || kind == ExportKind::ProcessedStackMat;
     const QString ext = kind == ExportKind::ImagePng ? QStringLiteral(".png") : QStringLiteral(".mat");
 
     QString name;
@@ -781,7 +1074,35 @@ QString SessionTab::defaultExportName(ImagePanel* panel, ExportKind kind) const
                                                                      : QStringLiteral("_calibrated_") + frameTag(m_lightPanel));
         break;
     }
+    if (kind == ExportKind::ProcessedStackMat)
+        name += QStringLiteral("_processed");
     return name + ext;
+}
+
+bool SessionTab::hasContent() const
+{
+    return !m_light.isNull() || !m_dark.isNull() || !m_cal.isNull() || !m_extra[0].isNull() || !m_extra[1].isNull()
+           || !m_extra[2].isNull() || (m_hsi && m_hsi->hasSource())
+           || std::any_of(std::begin(m_reading), std::end(m_reading), [](bool reading) { return reading; });
+}
+
+void SessionTab::exportCurrent(ExportKind kind)
+{
+    if (isHyperspectral()) {
+        if (kind == ExportKind::FrameMat)
+            m_hsi->exportCubeDialog();
+        else if (kind == ExportKind::ImagePng)
+            m_hsi->exportViewDialog();
+        else
+            m_hsi->exportSpectraDialog();
+        return;
+    }
+    ImagePanel* p = isSingleImage() ? m_lightPanel : m_calPanel;
+    if (p->hasImage())
+        exportFrom(p, kind);
+    else
+        emit statusMessage(isSingleImage() ? tr("There is no image to save yet.")
+                                           : tr("There is no calibrated image to save yet: load light and dark frames first."));
 }
 
 void SessionTab::exportFrom(ImagePanel* panel, ExportKind kind)
@@ -806,6 +1127,8 @@ void SessionTab::exportFrom(ImagePanel* panel, ExportKind kind)
     } else {
         if (kind == ExportKind::StackMat)
             title = single ? tr("Save all frames as .mat") : tr("Save all %1 as .mat").arg(panel->title().toLower());
+        else if (kind == ExportKind::ProcessedStackMat)
+            title = tr("Process all frames and save them as .mat");
         else
             title = single ? tr("Save image data as .mat") : tr("Save %1 data as .mat").arg(panel->title().toLower());
         filter = tr("MATLAB data (*.mat)");
@@ -818,6 +1141,66 @@ void SessionTab::exportFrom(ImagePanel* panel, ExportKind kind)
         path += wantedExt;
     settings.setValue(QStringLiteral("lastExportDirectory"), QFileInfo(path).absolutePath());
     exportTo(panel, kind, path);
+}
+
+// All frames behind the panel, each put through its image processing.
+void SessionTab::exportProcessedStack(ImagePanel* panel, const QString& path, const std::function<void(const QString&)>& finish)
+{
+    const isp::Pipeline pipeline = panel->pipeline();
+    if (!pipeline.isActive()) {
+        finish(tr("Image processing is off for this panel: turn on a stage under Processing… first."));
+        return;
+    }
+    const Target target = panel == m_lightPanel ? Target::Light : panel == m_darkPanel ? Target::Dark : Target::Calibrated;
+    const bool calculated = target == Target::Calibrated && m_cal.isNull();
+    const calibration::CalibratedStack frames = framesBehind(target);
+    const isp::Context first = processingContext(target, 0);
+    const QString name = panel->isSingleImage()        ? QStringLiteral("frames_processed")
+                         : target == Target::Light     ? QStringLiteral("light_processed")
+                         : target == Target::Dark      ? QStringLiteral("dark_processed")
+                                                       : QStringLiteral("calibrated_processed");
+    const QString files = fileList(calculated ? m_light.paths : source(target).paths);
+    const QString darkFile = fileList(m_dark.paths);
+    const QString flatFile = fileList(m_extra[int(CalibrationDialog::Extra::Flat)].paths);
+    const QString formula = calculated ? calibrationFormula(true) : QString();
+    const bool corrected = calculated && m_calSettings.enabled;
+
+    emit statusMessage(tr("Processing %1 frames and saving %2 …").arg(frames.stack.frameCount()).arg(QDir::toNativeSeparators(path)));
+    runInBackground<QString>(
+        [=]() -> QString {
+            const QString failed = tr("Image processing failed (not enough memory?).");
+            try {
+                MatFileWriter w;
+                bool processed = true;
+                bool ok = w.addDoubleStack(name, frames.stack.rows(), frames.stack.cols(), frames.stack.frameCount(),
+                                           [&](int z, double* out) {
+                                               if (!processed)
+                                                   return;
+                                               isp::Context c = first;
+                                               c.neighbour = [&frames, z](int offset) { return frames.frame(z + offset); };
+                                               const Image2D image = isp::run(frames.frame(z), pipeline, c).image;
+                                               processed = !image.isNull();
+                                               if (processed) {
+                                                   const std::vector<double> f = processing::toColumnMajor(image);
+                                                   std::copy(f.begin(), f.end(), out);
+                                               }
+                                           });
+                if (!processed)
+                    return failed;
+                ok = ok && w.addString(QStringLiteral("processing"), pipeline.summary(false))
+                     && w.addString(QStringLiteral("processing_settings"), QString::fromUtf8(pipeline.toJson()))
+                     && w.addString(calculated ? QStringLiteral("light_file") : QStringLiteral("source_file"), files);
+                if (calculated)
+                    ok = ok && w.addString(QStringLiteral("dark_file"), darkFile)
+                         && w.addString(QStringLiteral("calibration"), formula);
+                if (corrected)
+                    ok = ok && addCorrections(w, frames.maps, flatFile);
+                return ok && w.save(path) ? QString() : w.errorString();
+            } catch (const std::exception&) {
+                return failed;
+            }
+        },
+        finish);
 }
 
 void SessionTab::exportTo(ImagePanel* panel, ExportKind kind, const QString& path)
@@ -844,6 +1227,11 @@ void SessionTab::exportTo(ImagePanel* panel, ExportKind kind, const QString& pat
         return;
     }
 
+    if (kind == ExportKind::ProcessedStackMat) {
+        exportProcessedStack(panel, path, finish);
+        return;
+    }
+
     // Everything the worker needs, captured by value (implicitly shared, so cheap).
     const PanelRole role = panel->role();
     const bool singleImage = panel->isSingleImage();
@@ -866,7 +1254,9 @@ void SessionTab::exportTo(ImagePanel* panel, ExportKind kind, const QString& pat
     const QString lightClass = classOr(m_light.matlabClass);
     const QString darkClass = classOr(m_dark.matlabClass);
     const QString calClass = classOr(m_cal.matlabClass);
-    const Image2D darkImage = m_dark.shown;
+    const calibration::CalibratedStack calibrated = calibratedStack();
+    const bool corrected = m_calSettings.enabled && !manualCal;
+    const QString flatFile = fileList(m_extra[int(CalibrationDialog::Extra::Flat)].paths);
     const int lightFrames = m_light.frames();
     const int darkFrames = m_dark.frames();
     const int calFrames = m_cal.frames();
@@ -937,10 +1327,15 @@ void SessionTab::exportTo(ImagePanel* panel, ExportKind kind, const QString& pat
                 }
                 if (kind == ExportKind::StackMat) {
                     // light(:, :, k) - dark image, for every k.
-                    const std::vector<double> offset = processing::toColumnMajor(darkImage);
+                    const std::vector<double> offset = processing::toColumnMajor(calibrated.dark);
                     ok = w.addDoubleStack(QStringLiteral("calibrated"), light.rows(), light.cols(), light.frameCount(),
                                           [&](int z, double* out) {
-                                              processing::frameMinusOffset(light, z, offset.data(), out);
+                                              if (corrected) {
+                                                  const std::vector<double> f = processing::toColumnMajor(calibrated.frame(z));
+                                                  std::copy(f.begin(), f.end(), out);
+                                              } else {
+                                                  processing::frameMinusOffset(light, z, offset.data(), out);
+                                              }
                                           })
                          && w.addString(QStringLiteral("calibration"), stackFormula);
                 } else {
@@ -955,6 +1350,8 @@ void SessionTab::exportTo(ImagePanel* panel, ExportKind kind, const QString& pat
                         && w.addScalar(QStringLiteral("dark_frame_count"), darkFrames)
                         && w.addString(QStringLiteral("light_file"), lightFile)
                         && w.addString(QStringLiteral("dark_file"), darkFile);
+                if (corrected)
+                    ok = ok && addCorrections(w, calibrated.maps, flatFile);
                 break;
             }
             if (ok && kind == ExportKind::FrameMat && !processingApplied.isEmpty())

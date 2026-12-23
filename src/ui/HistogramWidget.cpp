@@ -21,8 +21,8 @@ HistogramWidget::HistogramWidget(QWidget* parent)
     : QWidget(parent)
 {
     setMouseTracking(true);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    setFixedHeight(120);
+    // 120 pixels high; a small window can squeeze it to minimumSizeHint().
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
 }
 
 void HistogramWidget::setHistogram(const Histogram& histogram)

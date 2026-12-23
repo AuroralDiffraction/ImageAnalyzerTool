@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <algorithm>
 #include <array>
@@ -9,6 +11,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <thread>
 
 namespace iat::isp {
@@ -96,7 +99,26 @@ const char* const kDn = "DN";
 ParamSpec clipParam()
 {
     return choice("clip", QT_TRANSLATE_NOOP("iat::isp", "Negative values"),
-                  {QT_TRANSLATE_NOOP("iat::isp", "Clip at 0"), QT_TRANSLATE_NOOP("iat::isp", "Keep")});
+                  {QT_TRANSLATE_NOOP("iat::isp", "Clip at 0 after denoising"), QT_TRANSLATE_NOOP("iat::isp", "Keep")}, 1);
+}
+
+// How the denoisers judge the noise.
+ParamSpec noiseModelParam()
+{
+    return choice("noise", QT_TRANSLATE_NOOP("iat::isp", "Noise level"),
+                  {QT_TRANSLATE_NOOP("iat::isp", "Follows the brightness"),
+                   QT_TRANSLATE_NOOP("iat::isp", "One value for the whole image")});
+}
+
+// The parameters of a tone mapping algorithm, plus the input window.
+std::vector<ParamSpec> withWindow(std::vector<ParamSpec> params)
+{
+    params.push_back(choice("window", QT_TRANSLATE_NOOP("iat::isp", "Input window"),
+                            {QT_TRANSLATE_NOOP("iat::isp", "Automatic (each image by itself)"),
+                             QT_TRANSLATE_NOOP("iat::isp", "Fixed (images stay comparable)")}));
+    params.push_back(real("win_black", QT_TRANSLATE_NOOP("iat::isp", "Black point"), -65535, 65535, 0.01, 0, kDn));
+    params.push_back(logReal("win_white", QT_TRANSLATE_NOOP("iat::isp", "White point (input)"), 0.1, 1e6, 16383, kDn));
+    return params;
 }
 
 ParamSpec defectTypeParam()
@@ -124,6 +146,21 @@ ParamSpec outputDepthParam()
 std::vector<StageSpec> buildStages()
 {
     std::vector<StageSpec> s;
+
+    s.push_back(makeStage(
+        StageId::Temporal, "temporal", QT_TRANSLATE_NOOP("iat::isp", "Temporal denoise"),
+        QT_TRANSLATE_NOOP("iat::isp", "Temporal"),
+        QT_TRANSLATE_NOOP("iat::isp", "Averages the frame with the frames before and after it. Needs a stack, shown "
+                                      "one frame at a time. Reduces noise without any blur."),
+        {algorithm("adaptive", QT_TRANSLATE_NOOP("iat::isp", "Motion-adaptive average"),
+                   QT_TRANSLATE_NOOP("iat::isp", "A neighbouring frame counts less wherever it differs by more than "
+                                                 "the noise, so moving parts do not smear."),
+                   {integer("radius", QT_TRANSLATE_NOOP("iat::isp", "Frames on each side"), 1, 16, 2),
+                    logReal("k", QT_TRANSLATE_NOOP("iat::isp", "Motion threshold"), 0.5, 20, 3, kTimesSigma)}),
+         algorithm("mean", QT_TRANSLATE_NOOP("iat::isp", "Plain average"),
+                   QT_TRANSLATE_NOOP("iat::isp", "Every frame counts the same. The most noise reduction for a scene "
+                                                 "that stands still; anything that moves leaves a trail."),
+                   {integer("radius", QT_TRANSLATE_NOOP("iat::isp", "Frames on each side"), 1, 16, 2)})}));
 
     s.push_back(makeStage(
         StageId::BlackLevel, "black_level", QT_TRANSLATE_NOOP("iat::isp", "Black level"),
@@ -196,24 +233,28 @@ std::vector<StageSpec> buildStages()
     s.push_back(makeStage(
         StageId::Denoise, "denoise", QT_TRANSLATE_NOOP("iat::isp", "Denoise"),
         QT_TRANSLATE_NOOP("iat::isp", "Denoise"),
-        QT_TRANSLATE_NOOP("iat::isp", "Reduces pixel noise. Strengths are relative to the noise level estimated "
-                                      "from the image."),
+        QT_TRANSLATE_NOOP("iat::isp", "Reduces pixel noise. Strengths are relative to the noise level, which "
+                                      "grows with the brightness. It is measured from the frames if the image "
+                                      "comes from a stack, otherwise estimated from the image."),
         {algorithm("bilateral", QT_TRANSLATE_NOOP("iat::isp", "Bilateral filter"),
                    QT_TRANSLATE_NOOP("iat::isp", "Averages only neighbours of similar value, so noise is smoothed "
                                                  "while edges stay sharp."),
                    {real("sigma_s", QT_TRANSLATE_NOOP("iat::isp", "Spatial radius (σ)"), 0.5, 6, 0.1, 2, kPx),
-                    logReal("k", QT_TRANSLATE_NOOP("iat::isp", "Range"), 0.5, 20, 3, kTimesSigma)}),
+                    logReal("k", QT_TRANSLATE_NOOP("iat::isp", "Range"), 0.5, 20, 3, kTimesSigma),
+                    noiseModelParam()}),
          algorithm("guided", QT_TRANSLATE_NOOP("iat::isp", "Guided filter"),
                    QT_TRANSLATE_NOOP("iat::isp", "Edge-preserving smoothing from local linear models. Fast at any "
                                                  "radius, without the bilateral filter's gradient artefacts."),
                    {integer("radius", QT_TRANSLATE_NOOP("iat::isp", "Radius"), 1, 16, 4, kPx),
-                    logReal("k", QT_TRANSLATE_NOOP("iat::isp", "Edge threshold"), 0.5, 20, 2, kTimesSigma)}),
+                    logReal("k", QT_TRANSLATE_NOOP("iat::isp", "Edge threshold"), 0.5, 20, 2, kTimesSigma),
+                    noiseModelParam()}),
          algorithm("nlm", QT_TRANSLATE_NOOP("iat::isp", "Non-local means"),
                    QT_TRANSLATE_NOOP("iat::isp", "Averages pixels whose surrounding patches look alike, anywhere in "
                                                  "a search window. Keeps texture best; the slowest choice."),
                    {integer("search", QT_TRANSLATE_NOOP("iat::isp", "Search radius"), 2, 10, 4, kPx),
                     choice("patch", QT_TRANSLATE_NOOP("iat::isp", "Patch"), {"3 × 3", "5 × 5"}),
-                    logReal("k", QT_TRANSLATE_NOOP("iat::isp", "Strength"), 0.2, 3, 0.8, kTimesSigma)}),
+                    logReal("k", QT_TRANSLATE_NOOP("iat::isp", "Strength"), 0.2, 3, 0.8, kTimesSigma),
+                    noiseModelParam()}),
          algorithm("median", QT_TRANSLATE_NOOP("iat::isp", "Median filter"),
                    QT_TRANSLATE_NOOP("iat::isp", "Each pixel becomes the median of its neighbourhood. Best for "
                                                  "impulse (salt-and-pepper) noise; keeps edges but rounds corners."),
@@ -248,56 +289,59 @@ std::vector<StageSpec> buildStages()
         StageId::ToneMap, "tone_map", QT_TRANSLATE_NOOP("iat::isp", "Tone mapping"),
         QT_TRANSLATE_NOOP("iat::isp", "Tone mapping"),
         QT_TRANSLATE_NOOP("iat::isp", "Maps the full range of the data to the 256 grey levels of a display. The "
-                                      "result is in display values, 0 to 255."),
+                                      "result is in display values, 0 to 255. With the automatic input window "
+                                      "every image is scaled by itself, so black level and gain do not show; a "
+                                      "fixed window keeps images comparable (plateau equalisation and CLAHE "
+                                      "still adapt to the picture)."),
         {algorithm("stretch", QT_TRANSLATE_NOOP("iat::isp", "Percentile stretch"),
                    QT_TRANSLATE_NOOP("iat::isp", "Stretches the window between two percentiles of the histogram "
                                                  "linearly to 0–255 (auto levels). Good for low-contrast data on a "
                                                  "pedestal; everything outside the window clips."),
-                   {real("lo", QT_TRANSLATE_NOOP("iat::isp", "Clip darkest"), 0, 5, 0.05, 0.5, kPercent),
-                    real("hi", QT_TRANSLATE_NOOP("iat::isp", "Clip brightest"), 0, 5, 0.05, 0.5, kPercent)}),
+                   withWindow({real("lo", QT_TRANSLATE_NOOP("iat::isp", "Clip darkest"), 0, 5, 0.05, 0.5, kPercent),
+                    real("hi", QT_TRANSLATE_NOOP("iat::isp", "Clip brightest"), 0, 5, 0.05, 0.5, kPercent)})),
          algorithm("gamma", QT_TRANSLATE_NOOP("iat::isp", "Gamma curve"),
                    QT_TRANSLATE_NOOP("iat::isp", "Normalises to the robust min–max and raises to the power 1/γ. "
                                                  "γ = 2.2 is roughly what a camera does for an sRGB image. Good for "
                                                  "ordinary scenes of moderate range."),
-                   {real("g", QT_TRANSLATE_NOOP("iat::isp", "Gamma"), 1, 4, 0.05, 2.2)}),
+                   withWindow({real("g", QT_TRANSLATE_NOOP("iat::isp", "Gamma"), 1, 4, 0.05, 2.2)})),
          algorithm("log", QT_TRANSLATE_NOOP("iat::isp", "Log curve"),
                    QT_TRANSLATE_NOOP("iat::isp", "out = log(1 + a·x) / log(1 + a). Every stop gets some codes; "
                                                  "midtones look flat and shadow noise is amplified the most."),
-                   {logReal("a", QT_TRANSLATE_NOOP("iat::isp", "Strength"), 3, 10000, 300)}),
+                   withWindow({logReal("a", QT_TRANSLATE_NOOP("iat::isp", "Strength"), 3, 10000, 300)})),
          algorithm("reinhard", QT_TRANSLATE_NOOP("iat::isp", "Reinhard global"),
                    QT_TRANSLATE_NOOP("iat::isp", "Scales the log-average of the image to a key value, compresses "
                                                  "with L·(1 + L/L_white²)/(1 + L) and applies display gamma. A "
                                                  "photographic look with a smooth highlight roll-off."),
-                   {real("key", QT_TRANSLATE_NOOP("iat::isp", "Key"), 0.04, 0.72, 0.01, 0.18),
+                   withWindow({real("key", QT_TRANSLATE_NOOP("iat::isp", "Key"), 0.04, 0.72, 0.01, 0.18),
                     real("white", QT_TRANSLATE_NOOP("iat::isp", "White point"), 0.1, 1, 0.01, 1,
-                         QT_TRANSLATE_NOOP("iat::isp", "× max"))}),
+                         QT_TRANSLATE_NOOP("iat::isp", "× max"))})),
          algorithm("he", QT_TRANSLATE_NOOP("iat::isp", "Plateau equalisation"),
                    QT_TRANSLATE_NOOP("iat::isp", "Histogram equalisation with every bin capped at a plateau, so "
                                                  "large flat areas cannot take all the codes. Output codes follow "
                                                  "the pixel population: the usual automatic gain of thermal cameras."),
-                   {logReal("plateau", QT_TRANSLATE_NOOP("iat::isp", "Plateau limit"), 0.05, 200, 1,
-                            QT_TRANSLATE_NOOP("iat::isp", "× mean"))}),
+                   withWindow({logReal("plateau", QT_TRANSLATE_NOOP("iat::isp", "Plateau limit"), 0.05, 200, 1,
+                            QT_TRANSLATE_NOOP("iat::isp", "× mean"))})),
          algorithm("clahe", QT_TRANSLATE_NOOP("iat::isp", "CLAHE"),
                    QT_TRANSLATE_NOOP("iat::isp", "Equalises each tile with a clipped histogram and blends the "
                                                  "neighbouring tile curves. Shows detail everywhere at once; "
                                                  "brightness is no longer comparable across the frame."),
-                   {integer("tiles", QT_TRANSLATE_NOOP("iat::isp", "Tiles per side"), 2, 16, 8),
-                    real("clip", QT_TRANSLATE_NOOP("iat::isp", "Clip limit"), 1, 8, 0.1, 2.5)}),
+                   withWindow({integer("tiles", QT_TRANSLATE_NOOP("iat::isp", "Tiles per side"), 2, 16, 8),
+                    real("clip", QT_TRANSLATE_NOOP("iat::isp", "Clip limit"), 1, 8, 0.1, 2.5)})),
          algorithm("local", QT_TRANSLATE_NOOP("iat::isp", "Base / detail split"),
                    QT_TRANSLATE_NOOP("iat::isp", "In log space a guided filter splits the image into a smooth base "
                                                  "and a detail layer. Only the base is compressed; detail is added "
                                                  "back with gain. The usual choice for real high dynamic range."),
-                   {real("range", QT_TRANSLATE_NOOP("iat::isp", "Base contrast"), 2, 10, 0.1, 4.5, kStops),
+                   withWindow({real("range", QT_TRANSLATE_NOOP("iat::isp", "Base contrast"), 2, 10, 0.1, 4.5, kStops),
                     real("detail", QT_TRANSLATE_NOOP("iat::isp", "Detail gain"), 0.5, 3, 0.05, 1.3, kTimes),
                     integer("radius", QT_TRANSLATE_NOOP("iat::isp", "Filter radius"), 4, 128, 24, kPx),
-                    logReal("eps", QT_TRANSLATE_NOOP("iat::isp", "Edge threshold"), 0.02, 4, 0.4)}),
+                    logReal("eps", QT_TRANSLATE_NOOP("iat::isp", "Edge threshold"), 0.02, 4, 0.4)})),
          algorithm("fusion", QT_TRANSLATE_NOOP("iat::isp", "Exposure fusion"),
                    QT_TRANSLATE_NOOP("iat::isp", "Renders several virtual exposures from the one frame, weights "
                                                  "each pixel by how close it is to mid-grey and blends them with "
                                                  "Laplacian pyramids (Mertens). Natural and halo-resistant."),
-                   {integer("k", QT_TRANSLATE_NOOP("iat::isp", "Exposures"), 2, 6, 4),
+                   withWindow({integer("k", QT_TRANSLATE_NOOP("iat::isp", "Exposures"), 2, 6, 4),
                     real("span", QT_TRANSLATE_NOOP("iat::isp", "Exposure span"), 1, 10, 0.25, 6, kStops),
-                    real("sigma", QT_TRANSLATE_NOOP("iat::isp", "Selectivity"), 0.1, 0.45, 0.01, 0.2)}),
+                    real("sigma", QT_TRANSLATE_NOOP("iat::isp", "Selectivity"), 0.1, 0.45, 0.01, 0.2)})),
          algorithm("shift", QT_TRANSLATE_NOOP("iat::isp", "Bit shift"),
                    QT_TRANSLATE_NOOP("iat::isp", "Keeps the top 8 bits, so full scale maps linearly to 0–255. A "
                                                  "reference point: nothing clips, but shadows collapse to a few "
@@ -515,6 +559,64 @@ QString Pipeline::summary(bool translated) const
         parts << (algName.isEmpty() ? stageName : stageName + QStringLiteral(": ") + algName);
     }
     return parts.join(QStringLiteral("; "));
+}
+
+QByteArray Pipeline::toJson() const
+{
+    QJsonObject all;
+    for (const StageSpec& spec : stages()) {
+        const StageConfig& c = config(spec.id);
+        QJsonObject algorithms;
+        for (std::size_t a = 0; a < spec.algorithms.size(); ++a) {
+            QJsonObject values;
+            for (std::size_t i = 0; i < spec.algorithms[a].params.size(); ++i)
+                values.insert(QString::fromLatin1(spec.algorithms[a].params[i].id), c.values[qsizetype(a)][qsizetype(i)]);
+            algorithms.insert(QString::fromLatin1(spec.algorithms[a].id), values);
+        }
+        QJsonObject stageObject;
+        stageObject.insert(QStringLiteral("enabled"), c.enabled);
+        if (const AlgorithmSpec* a = algorithm(spec.id))
+            stageObject.insert(QStringLiteral("algorithm"), QString::fromLatin1(a->id));
+        stageObject.insert(QStringLiteral("parameters"), algorithms);
+        all.insert(QString::fromLatin1(spec.key), stageObject);
+    }
+    QJsonObject root;
+    root.insert(QStringLiteral("format"), QStringLiteral("ImageAnalyzerTool pipeline"));
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("stages"), all);
+    return QJsonDocument(root).toJson();
+}
+
+bool Pipeline::fromJson(const QByteArray& json, Pipeline* pipeline, QString* error)
+{
+    const QJsonObject root = QJsonDocument::fromJson(json).object();
+    if (root.value(QStringLiteral("format")).toString() != QLatin1String("ImageAnalyzerTool pipeline")
+        || !root.value(QStringLiteral("stages")).isObject()) {
+        if (error)
+            *error = QCoreApplication::translate("iat::isp", "This is not a set of image processing settings.");
+        return false;
+    }
+    const QJsonObject all = root.value(QStringLiteral("stages")).toObject();
+    Pipeline p;
+    for (const StageSpec& spec : stages()) {
+        const QJsonObject o = all.value(QString::fromLatin1(spec.key)).toObject();
+        const QJsonObject parameters = o.value(QStringLiteral("parameters")).toObject();
+        for (const AlgorithmSpec& a : spec.algorithms) {
+            const QJsonObject values = parameters.value(QString::fromLatin1(a.id)).toObject();
+            p.setAlgorithm(spec.id, a.id);
+            for (const ParamSpec& param : a.params) {
+                const QJsonValue v = values.value(QString::fromLatin1(param.id));
+                if (v.isDouble())
+                    p.setValue(spec.id, param.id, v.toDouble());
+            }
+        }
+        p.config(spec.id).algorithm = 0;
+        p.setAlgorithm(spec.id, o.value(QStringLiteral("algorithm")).toString().toLatin1().constData());
+        p.setEnabled(spec.id, o.value(QStringLiteral("enabled")).toBool(false));
+    }
+    if (pipeline)
+        *pipeline = p;
+    return true;
 }
 
 // ===========================================================================
@@ -963,9 +1065,170 @@ struct Params {
 QString translated(const char* source) { return QCoreApplication::translate("iat::isp", source); }
 QString num(double v) { return QString::number(v, 'g', 5); }
 
+// --- Noise -------------------------------------------------------------------
+
+// The noise of the image as it goes through the stages.
+class NoiseState {
+public:
+    explicit NoiseState(const NoiseModel& measured) : m_model(measured) {}
+
+    // The noise of `b`, at least the level that is seen between neighbouring
+    // pixels: the noise measured over time does not contain the fixed
+    // pattern, which matters to the spatial filters too.
+    const NoiseModel& of(const Buffer& b)
+    {
+        if (m_ready)
+            return m_model;
+        m_ready = true;
+        const double seen = noiseSigma(b);
+        if (!m_model.valid) {
+            Image2D img(b.w, b.h);
+            std::copy(b.d.begin(), b.d.end(), img.data());
+            m_model = estimateNoiseModel(img);
+            if (!m_model.valid) {
+                m_model.offset = seen * seen;
+                m_model.valid = true;
+            }
+        } else {
+            std::vector<double> v;
+            const std::size_t step = std::max<std::size_t>(1, b.n() / 50000);
+            for (std::size_t i = 0; i < b.n(); i += step)
+                v.push_back(m_model.variance(b.d[i]));
+            const double missing = seen * seen - medianInPlace(v);
+            if (missing > 0.0) {
+                m_model.offset += missing;
+                m_model.floor += missing;
+            }
+        }
+        // Never zero (see noiseSigma).
+        const Range r = quantileRange(b, 0.001, 0.999);
+        const double least = std::max(5e-5 * (r.hi - r.lo), 1e-12);
+        m_model.floor = std::max(m_model.floor, least * least);
+        return m_model;
+    }
+    // Before any spatial filter: the noise over time, if it was measured.
+    const NoiseModel& temporal() const { return m_model; }
+
+    void shift(double d) { m_model = m_model.shifted(d); }
+    void scale(double k) { m_model = m_model.scaled(k); }
+    void reduce(double f) { m_model = m_model.reduced(f); }
+
+private:
+    NoiseModel m_model;
+    bool m_ready = false;
+};
+
+// Reproducible normally distributed numbers.
+struct Gauss {
+    quint32 s = 12345u;
+    double uniform()
+    {
+        s = s * 1664525u + 1013904223u;
+        return (double(s >> 8) + 0.5) / double(1u << 24);
+    }
+    double operator()()
+    {
+        const double r = std::sqrt(-2.0 * std::log(uniform()));
+        return r * std::cos(6.283185307179586 * uniform());
+    }
+};
+
+// Variance-stabilising transform for a NoiseModel (generalised Anscombe
+// transform): afterwards the noise is 1 at every brightness. Below `low`, the
+// darkest true level of the image, the curve goes on as a straight line, so
+// that negative noise values are neither cut off nor stretched.
+class StabilisingTransform {
+public:
+    StabilisingTransform(const NoiseModel& m, double low)
+        : m_a(m.offset)
+        , m_g(m.slope)
+    {
+        const double c = 0.375 * m_g * m_g;
+        const double lowest = std::max(m.variance(low), 1e-300);
+        m_knee = (lowest - m_a) / m_g;
+        m_kneeRoot = std::sqrt(lowest + c);
+        m_kneeOut = 2.0 / m_g * m_kneeRoot;
+    }
+    double forward(double v) const
+    {
+        if (v <= m_knee)
+            return m_kneeOut + (v - m_knee) / m_kneeRoot;
+        return 2.0 / m_g * std::sqrt(m_a + m_g * v + 0.375 * m_g * m_g);
+    }
+    // `left`: the fraction of the noise variance left after filtering. The
+    // mean of a square root is not the root of the mean; how much is missing
+    // depends on it.
+    double inverse(double t, double left) const
+    {
+        const double shift = 0.25 * m_g * (1.0 - left);
+        if (t <= m_kneeOut)
+            return m_knee + (t - m_kneeOut) * m_kneeRoot + shift;
+        const double r = 0.5 * m_g * t;
+        return (r * r - 0.375 * m_g * m_g - m_a) / m_g + shift;
+    }
+
+private:
+    double m_a, m_g;
+    double m_knee = 0.0, m_kneeRoot = 1.0, m_kneeOut = 0.0;
+};
+
+// --- Temporal denoise --------------------------------------------------------
+
+QString temporalDenoise(Buffer& b, const Params& p, const Context& context, NoiseState& noise)
+{
+    const int radius = p.asInt("radius");
+    const bool adaptive = p.is("adaptive");
+    const double k = p("k");
+    NoiseModel m = noise.temporal();
+    if (!m.valid) {
+        NoiseState own{NoiseModel()};
+        m = own.of(b);
+    }
+    std::vector<double> acc = b.d, sum(b.n(), 1.0), sq(b.n(), 1.0);
+    int used = 0;
+    for (int o = -radius; o <= radius; ++o) {
+        if (o == 0 || !context.neighbour)
+            continue;
+        const Image2D f = context.neighbour(o);
+        if (f.width() != b.w || f.height() != b.h)
+            continue;  // before the first or after the last frame
+        ++used;
+        const double* v = f.constData();
+        std::vector<double> diff(b.n());
+        for (std::size_t i = 0; i < b.n(); ++i)
+            diff[i] = std::isfinite(v[i]) ? v[i] - b.d[i] : 0.0;
+        // Judge the difference on 3 × 3 pixels, where its noise is smaller.
+        if (adaptive)
+            diff = boxBlur(diff, b.w, b.h, 1);
+        for (std::size_t i = 0; i < b.n(); ++i) {
+            if (!std::isfinite(v[i]))
+                continue;
+            double w = 1.0;
+            if (adaptive) {
+                const double var = std::max(2.0 * m.variance(b.d[i]) / 9.0, 1e-24);
+                w = std::exp(-0.5 * diff[i] * diff[i] / (var * k * k));
+            }
+            acc[i] += w * v[i];
+            sum[i] += w;
+            sq[i] += w * w;
+        }
+    }
+    if (used == 0)
+        return translated(QT_TRANSLATE_NOOP("iat::isp", "Skipped: needs a single frame of a stack"));
+    double left = 0.0;
+    for (std::size_t i = 0; i < b.n(); ++i) {
+        b.d[i] = acc[i] / sum[i];
+        left += sq[i] / (sum[i] * sum[i]);
+    }
+    left /= double(b.n());
+    noise.reduce(left);
+    return translated(QT_TRANSLATE_NOOP("iat::isp", "%1 frames averaged; about %2 % of the temporal noise is left"))
+        .arg(used + 1).arg(num(100.0 * std::sqrt(left)));
+}
+
 // --- Black level -----------------------------------------------------------
 
-QString blackLevel(Buffer& b, const Params& p)
+QString blackLevel(Buffer& b, const Params& p, NoiseState& noise)
 {
     double level = 0.0;
     if (p.is("fixed")) {
@@ -974,20 +1237,20 @@ QString blackLevel(Buffer& b, const Params& p)
         std::vector<double> v = b.d;
         level = quantileInPlace(v, p("pct") / 100.0);
     }
-    const bool clip = p.asInt("clip") == 0;
-    for (double& v : b.d) {
+    // Negative values are kept here whatever the setting: run() clips them
+    // after the denoise stage.
+    for (double& v : b.d)
         v -= level;
-        if (clip && v < 0.0)
-            v = 0.0;
-    }
+    noise.shift(-level);
     return translated(QT_TRANSLATE_NOOP("iat::isp", "Subtracted %1 DN")).arg(num(level));
 }
 
 // --- Defect pixels ---------------------------------------------------------
 
-QString defectPixels(Buffer& b, const Params& p)
+QString defectPixels(Buffer& b, const Params& p, NoiseState& noise)
 {
-    const double thr = p("k") * noiseSigma(b);
+    const NoiseModel& model = noise.of(b);
+    const double kNoise = p("k");
     const int type = p.asInt("type");
     const bool hot = type != 2, dead = type != 1;
     const bool minmax = p.is("minmax");
@@ -1018,6 +1281,7 @@ QString defectPixels(Buffer& b, const Params& p)
                 // In busy parts of the picture (texture, edges) the pixel must
                 // stand out by more: the threshold grows by the spread of the
                 // neighbours, without their own two extremes.
+                const double thr = kNoise * std::sqrt(model.variance(med));
                 const double t = thr + (k >= 5 ? nb[k - 2] - nb[1] : nb[k - 1] - nb[0]);
                 bool bad = false;
                 if (minmax)
@@ -1289,7 +1553,7 @@ QString defectLines(Buffer& b, const Params& p)
 
 // --- Digital gain ----------------------------------------------------------
 
-QString digitalGain(Buffer& b, const Params& p)
+QString digitalGain(Buffer& b, const Params& p, NoiseState& noise)
 {
     double gain = 1.0;
     if (p.is("manual")) {
@@ -1304,35 +1568,94 @@ QString digitalGain(Buffer& b, const Params& p)
     }
     for (double& v : b.d)
         v *= gain;
+    noise.scale(gain);
     return translated(QT_TRANSLATE_NOOP("iat::isp", "Gain × %1")).arg(num(gain));
 }
 
 // --- Denoise ---------------------------------------------------------------
 
-QString denoise(Buffer& b, const Params& p)
+// Filters `d`, whose noise is `sigma` everywhere.
+std::vector<double> denoised(const std::vector<double>& d, int w, int h, const Params& p, double sigma)
 {
-    const double sigma = noiseSigma(b);
     if (p.is("gaussian"))
-        b.d = gaussianBlur(b.d, b.w, b.h, p("sigma"));
-    else if (p.is("median"))
-        b.d = medianFilter(b.d, b.w, b.h, p.asInt("size") == 0 ? 1 : 2);
-    else if (p.is("bilateral"))
-        b.d = bilateral(b.d, b.w, b.h, p("sigma_s"), p("k") * sigma);
-    else if (p.is("guided")) {
+        return gaussianBlur(d, w, h, p("sigma"));
+    if (p.is("median"))
+        return medianFilter(d, w, h, p.asInt("size") == 0 ? 1 : 2);
+    if (p.is("bilateral"))
+        return bilateral(d, w, h, p("sigma_s"), p("k") * sigma);
+    if (p.is("guided")) {
         const double e = p("k") * sigma;
-        b.d = guidedSelf(b.d, b.w, b.h, p.asInt("radius"), e * e);
-    } else if (p.is("nlm"))
-        b.d = nonLocalMeans(b.d, b.w, b.h, p.asInt("search"), p.asInt("patch") == 0 ? 1 : 2, sigma, p("k") * sigma);
-    const double after = noiseSigma(b);
-    return translated(QT_TRANSLATE_NOOP("iat::isp", "Noise σ about %1, then %2")).arg(num(sigma), num(after));
+        return guidedSelf(d, w, h, p.asInt("radius"), e * e);
+    }
+    if (p.is("nlm"))
+        return nonLocalMeans(d, w, h, p.asInt("search"), p.asInt("patch") == 0 ? 1 : 2, sigma, p("k") * sigma);
+    return d;
+}
+
+// The fraction of the noise variance that the filter leaves in flat areas,
+// measured on a patch of pure noise. (What is left cannot be measured in the
+// filtered image itself: smoothed noise no longer looks like noise.)
+double varianceLeft(const Params& p)
+{
+    const int n = 96, margin = 12;
+    std::vector<double> d(std::size_t(n) * n);
+    Gauss gauss;
+    for (double& v : d)
+        v = gauss();
+    d = denoised(d, n, n, p, 1.0);
+    double s = 0.0, s2 = 0.0, count = 0.0;
+    for (int y = margin; y < n - margin; ++y)
+        for (int x = margin; x < n - margin; ++x) {
+            const double v = d[std::size_t(y) * n + x];
+            s += v;
+            s2 += v * v;
+            ++count;
+        }
+    return std::clamp(s2 / count - (s / count) * (s / count), 1e-6, 1.0);
+}
+
+QString denoise(Buffer& b, const Params& p, NoiseState& noise)
+{
+    const NoiseModel m = noise.of(b);
+    const double left = varianceLeft(p);
+    // The range of true levels: a smoothed copy has little noise of its own.
+    const Buffer smooth{b.w, b.h, boxBlur(b.d, b.w, b.h, 2)};
+    const Range levels = quantileRange(smooth, 0.005, 0.995);
+    const double dark = std::sqrt(m.variance(levels.lo)), bright = std::sqrt(m.variance(levels.hi));
+    const bool usesNoise = paramIndex(*p.spec, "noise") >= 0;
+    const bool follows = usesNoise && p.asInt("noise") == 0 && m.slope > 0.0 && bright > 1.1 * dark;
+    double sigma = 0.0;
+    if (follows) {
+        const StabilisingTransform t(m, levels.lo);
+        for (double& v : b.d)
+            v = t.forward(v);
+        b.d = denoised(b.d, b.w, b.h, p, 1.0);
+        for (double& v : b.d)
+            v = t.inverse(v, left);
+    } else {
+        sigma = noiseSigma(b);
+        b.d = denoised(b.d, b.w, b.h, p, sigma);
+    }
+    noise.reduce(left);
+    const QString percent = num(std::round(100.0 * std::sqrt(left)));
+    if (!follows)
+        return translated(QT_TRANSLATE_NOOP("iat::isp", "Noise σ about %1 DN; about %2 % is left in flat areas")).arg(num(sigma), percent);
+    return translated(m.frames > 1
+                          ? QT_TRANSLATE_NOOP("iat::isp", "Noise σ %1 DN (dark) to %2 DN (bright), measured from the frames; "
+                                                          "about %3 % is left in flat areas")
+                          : QT_TRANSLATE_NOOP("iat::isp", "Noise σ %1 DN (dark) to %2 DN (bright), estimated from the image; "
+                                                          "about %3 % is left in flat areas"))
+        .arg(num(dark), num(bright), percent);
 }
 
 // --- Dynamic range compression (result in the input's units) ----------------
 
 // The local operator shared by dynamic range compression and tone mapping:
-// returns log2 of the compressed image, relative to the robust maximum.
+// returns log2 of the compressed image, relative to the robust maximum, or
+// with `fixedScale` to 1, compressing the full scale the same way whatever
+// the image contains.
 std::vector<double> compressBase(const std::vector<double>& v, int w, int h, double rangeStops, double detailGain,
-                                 int radius, double eps, double offsetStops)
+                                 int radius, double eps, double offsetStops, bool fixedScale)
 {
     const std::size_t n = v.size();
     const double off = std::pow(2.0, -10.0);
@@ -1341,20 +1664,25 @@ std::vector<double> compressBase(const std::vector<double>& v, int w, int h, dou
         L[i] = std::log2(v[i] + off);
     const std::vector<double> B = guidedSelf(L, w, h, radius, eps);
     const auto [mn, mx] = std::minmax_element(B.begin(), B.end());
-    const double bmax = *mx;
-    const double s = std::min(1.0, rangeStops / std::max(1e-6, bmax - *mn));
+    const double bmax = fixedScale ? std::log2(1.0 + off) : *mx;
+    const double bmin = fixedScale ? std::log2(off) : *mn;
+    const double s = std::min(1.0, rangeStops / std::max(1e-6, bmax - bmin));
     std::vector<double> lg(n);
     for (std::size_t i = 0; i < n; ++i)
         lg[i] = (B[i] - bmax) * s - offsetStops + (L[i] - B[i]) * detailGain;
     return lg;
 }
 
-QString dynamicRange(Buffer& b, const Params& p)
+// A fixed input window of tone mapping, or nothing: every image by itself.
+using Window = std::optional<Range>;
+
+QString dynamicRange(Buffer& b, const Params& p, const Window& window)
 {
-    const Range r = robustRange(b);
+    const Range r = window ? *window : robustRange(b);
     std::vector<double> v = normalised(b, r);
     if (p.is("local")) {
-        const std::vector<double> lg = compressBase(v, b.w, b.h, p("range"), 1.0, p.asInt("radius"), p("eps"), 0.0);
+        const std::vector<double> lg = compressBase(v, b.w, b.h, p("range"), 1.0, p.asInt("radius"), p("eps"), 0.0,
+                                                    window.has_value());
         for (std::size_t i = 0; i < v.size(); ++i)
             v[i] = clamp01(std::pow(2.0, lg[i]));
     } else if (p.is("log")) {
@@ -1384,8 +1712,11 @@ void curve(Buffer& b, const Range& r, const std::function<double(double)>& fn)
     });
 }
 
-void plateauEqualisation(Buffer& b, double plateau)
+void plateauEqualisation(Buffer& b, double plateau, const Window& window)
 {
+    if (window)
+        for (double& v : b.d)
+            v = std::clamp(v, window->lo, window->hi);
     const auto [mnIt, mxIt] = std::minmax_element(b.d.begin(), b.d.end());
     const double mn = *mnIt, mx = *mxIt;
     if (!(mx > mn)) {
@@ -1423,11 +1754,11 @@ void plateauEqualisation(Buffer& b, double plateau)
         v = 255.0 * clamp01((hist[binOf(v)] - first) / den);
 }
 
-void clahe(Buffer& b, int tiles, double clip)
+void clahe(Buffer& b, int tiles, double clip, const Range& range)
 {
     const int w = b.w, h = b.h;
     const std::size_t n = b.n();
-    const std::vector<double> v = normalised(b, robustRange(b));
+    const std::vector<double> v = normalised(b, range);
     const int bins = 1024;
     const double k = 1.0 / std::log(201.0);
     std::vector<quint16> bi(n);
@@ -1483,11 +1814,11 @@ void clahe(Buffer& b, int tiles, double clip)
     });
 }
 
-void exposureFusion(Buffer& b, int K, double span, double sigma)
+void exposureFusion(Buffer& b, int K, double span, double sigma, const Range& range)
 {
     const int w = b.w, h = b.h;
     const std::size_t n = b.n();
-    const std::vector<double> v = normalised(b, robustRange(b));
+    const std::vector<double> v = normalised(b, range);
     K = std::max(2, K);
     const double i2s = 1.0 / (2.0 * sigma * sigma);
 
@@ -1550,7 +1881,8 @@ void exposureFusion(Buffer& b, int K, double span, double sigma)
         b.d[i] = 255.0 * clamp01(R[i]);
 }
 
-QString toneMap(Buffer& b, const Params& p)
+// `used` receives the input window.
+QString toneMap(Buffer& b, const Params& p, const Window& window, Range* used)
 {
     if (p.is("shift")) {
         static const int depths[] = {0, 8, 10, 12, 14, 16};
@@ -1562,28 +1894,26 @@ QString toneMap(Buffer& b, const Params& p)
                 bits += 2;
         }
         const double div = std::pow(2.0, bits - 8);
+        *used = Range{0.0, std::pow(2.0, bits) - 1.0};
         for (double& v : b.d)
             v = std::clamp(std::floor(v / div), 0.0, 255.0);
         return translated(QT_TRANSLATE_NOOP("iat::isp", "%1-bit input: divided by %2")).arg(bits).arg(num(div));
     }
-    if (p.is("he")) {
-        plateauEqualisation(b, p("plateau"));
-        return {};
-    }
-    if (p.is("clahe")) {
-        clahe(b, p.asInt("tiles"), p("clip"));
-        return {};
-    }
-    if (p.is("fusion")) {
-        exposureFusion(b, p.asInt("k"), p("span"), p("sigma"));
-        return {};
-    }
 
-    Range r = robustRange(b);
-    if (p.is("stretch")) {
+    Range r = window ? *window : robustRange(b);
+    if (!window && p.is("stretch")) {
         r = quantileRange(b, p("lo") / 100.0, 1.0 - p("hi") / 100.0);
         if (!(r.hi > r.lo))
             r.hi = r.lo + 1.0;
+    }
+    *used = r;
+    if (p.is("he")) {
+        plateauEqualisation(b, p("plateau"), window);
+    } else if (p.is("clahe")) {
+        clahe(b, p.asInt("tiles"), p("clip"), r);
+    } else if (p.is("fusion")) {
+        exposureFusion(b, p.asInt("k"), p("span"), p("sigma"), r);
+    } else if (p.is("stretch")) {
         curve(b, r, [](double v) { return v; });
     } else if (p.is("gamma")) {
         const double e = 1.0 / p("g");
@@ -1596,7 +1926,9 @@ QString toneMap(Buffer& b, const Params& p)
         double acc = 0.0;
         for (double v : b.d)
             acc += std::log(clamp01((v - r.lo) * s) + 1e-4);
-        const double k = p("key") / std::exp(acc / double(b.n()));
+        // Exposure from the image's own average, or fixed with the window
+        // (mid-grey, 18 % of white, stays mid-grey with the default key).
+        const double k = p("key") / (window ? 0.18 : std::exp(acc / double(b.n())));
         const double lw = k * p("white"), lw2 = lw * lw;
         curve(b, r, [k, lw2](double v) {
             const double L = v * k;
@@ -1605,7 +1937,7 @@ QString toneMap(Buffer& b, const Params& p)
     } else if (p.is("local")) {
         const std::vector<double> v = normalised(b, r);
         const std::vector<double> lg =
-            compressBase(v, b.w, b.h, p("range"), p("detail"), p.asInt("radius"), p("eps"), 0.2);
+            compressBase(v, b.w, b.h, p("range"), p("detail"), p.asInt("radius"), p("eps"), 0.2, window.has_value());
         for (std::size_t i = 0; i < v.size(); ++i)
             b.d[i] = 255.0 * std::pow(clamp01(std::pow(2.0, lg[i])), kDisplayGamma);
     }
@@ -1614,15 +1946,17 @@ QString toneMap(Buffer& b, const Params& p)
 
 // --- Detail enhancement ----------------------------------------------------
 
-QString detail(Buffer& b, const Params& p)
+// `sigma`: the noise at every pixel.
+QString detail(Buffer& b, const Params& p, const std::vector<double>& sigma)
 {
     const std::size_t n = b.n();
     if (p.is("guided")) {
-        const double sigma = noiseSigma(b);
-        const double e = p("k") * sigma;
+        std::vector<double> sorted = sigma;
+        const double e = p("k") * medianInPlace(sorted);
         const std::vector<double> base = guidedSelf(b.d, b.w, b.h, p.asInt("radius"), e * e);
-        const double gain = p("gain"), t = p("core") * sigma;
+        const double gain = p("gain"), core = p("core");
         for (std::size_t i = 0; i < n; ++i) {
+            const double t = core * sigma[i];
             const double d = b.d[i] - base[i];
             // The extra gain fades in between 1× and 2× the noise threshold.
             double f = 1.0;
@@ -1645,7 +1979,7 @@ QString detail(Buffer& b, const Params& p)
 
 // --- Sharpening ------------------------------------------------------------
 
-QString sharpen(Buffer& b, const Params& p)
+QString sharpen(Buffer& b, const Params& p, const std::vector<double>& sigma)
 {
     const int w = b.w, h = b.h;
     const std::vector<double> src = b.d;
@@ -1664,7 +1998,7 @@ QString sharpen(Buffer& b, const Params& p)
         });
         return {};
     }
-    const double t = p("thr") * noiseSigma(b);
+    const double thr = p("thr");
     const double amount = p("amount");
     const bool limit = p.asInt("limit") == 1;
     const std::vector<double> blur = gaussianBlur(src, w, h, p("sigma"));
@@ -1673,6 +2007,7 @@ QString sharpen(Buffer& b, const Params& p)
             for (int x = 0; x < w; ++x) {
                 const std::size_t i = std::size_t(y) * w + x;
                 double d = src[i] - blur[i];
+                const double t = thr > 0.0 ? thr * sigma[i] : 0.0;
                 // Soft threshold: differences at noise level are not amplified.
                 if (t > 0.0)
                     d = d > t ? d - t : d < -t ? d + t : 0.0;
@@ -1803,7 +2138,49 @@ double estimateNoise(const Image2D& image)
     return noiseSigma(b);
 }
 
-Result run(const Image2D& input, const Pipeline& pipeline)
+namespace {
+
+// Gives the non-finite pixels values from their surroundings, working inwards
+// from the edge of each gap; what is far from any finite pixel gets the median.
+void fillGaps(Buffer& b, std::vector<std::size_t> gaps)
+{
+    std::vector<double> finite;
+    finite.reserve(b.n());
+    for (double v : b.d)
+        if (std::isfinite(v))
+            finite.push_back(v);
+    const double median = medianInPlace(finite);
+    for (std::size_t i : gaps)
+        b.d[i] = std::numeric_limits<double>::quiet_NaN();
+    for (int pass = 0; pass < 64 && !gaps.empty(); ++pass) {
+        std::vector<std::pair<std::size_t, double>> found;
+        std::vector<std::size_t> rest;
+        for (std::size_t i : gaps) {
+            const int x = int(i % std::size_t(b.w)), y = int(i / std::size_t(b.w));
+            double sum = 0.0;
+            int n = 0;
+            for (int yy = std::max(0, y - 1); yy <= std::min(b.h - 1, y + 1); ++yy)
+                for (int xx = std::max(0, x - 1); xx <= std::min(b.w - 1, x + 1); ++xx)
+                    if (const double v = b.at(xx, yy); std::isfinite(v)) {
+                        sum += v;
+                        ++n;
+                    }
+            if (n > 0)
+                found.emplace_back(i, sum / n);
+            else
+                rest.push_back(i);
+        }
+        for (const auto& [i, v] : found)
+            b.d[i] = v;
+        gaps = std::move(rest);
+    }
+    for (std::size_t i : gaps)
+        b.d[i] = median;
+}
+
+} // namespace
+
+Result run(const Image2D& input, const Pipeline& pipeline, const Context& context)
 {
     Result result;
     result.image = input;
@@ -1817,58 +2194,142 @@ Result run(const Image2D& input, const Pipeline& pipeline)
 
     Buffer b = toBuffer(input);
 
-    // NaN / Inf pixels would spread through every filter. They take the
-    // median of the finite pixels while processing and are put back after.
+    // NaN / Inf pixels would spread through every filter. They take
+    // values from around them while processing and are put back after.
     std::vector<std::size_t> nonFinite;
     for (std::size_t i = 0; i < b.n(); ++i)
         if (!std::isfinite(b.d[i]))
             nonFinite.push_back(i);
     if (nonFinite.size() == b.n())
         return result;
-    if (!nonFinite.empty()) {
-        std::vector<double> finite;
-        finite.reserve(b.n() - nonFinite.size());
-        for (double v : b.d)
-            if (std::isfinite(v))
-                finite.push_back(v);
-        const double fill = medianInPlace(finite);
-        for (std::size_t i : nonFinite)
-            b.d[i] = fill;
-    }
+    if (!nonFinite.empty())
+        fillGaps(b, nonFinite);
 
     const bool display = pipeline.isEnabled(StageId::ToneMap);
-    for (const StageSpec& spec : stages()) {
-        if (!pipeline.isEnabled(spec.id))
-            continue;
-        const StageConfig& cfg = pipeline.config(spec.id);
+    const auto paramsOf = [&pipeline](StageId id) {
         Params p;
-        p.spec = pipeline.algorithm(spec.id);
-        if (!p.spec)
-            continue;
-        p.values = &cfg.values[cfg.algorithm];
+        p.spec = pipeline.algorithm(id);
+        const StageConfig& cfg = pipeline.config(id);
+        if (p.spec)
+            p.values = &cfg.values[cfg.algorithm];
+        return p;
+    };
 
-        QString note;
-        switch (spec.id) {
-        case StageId::BlackLevel:   note = blackLevel(b, p); break;
-        case StageId::DefectPixel:  note = defectPixels(b, p); break;
-        case StageId::DefectLine:   note = defectLines(b, p); break;
-        case StageId::Gain:         note = digitalGain(b, p); break;
-        case StageId::Denoise:      note = denoise(b, p); break;
-        case StageId::DynamicRange: note = dynamicRange(b, p); break;
-        case StageId::ToneMap:      note = toneMap(b, p); break;
-        case StageId::Detail:       note = detail(b, p); break;
-        case StageId::Sharpen:      note = sharpen(b, p); break;
-        case StageId::Output:
-            if (display) {
-                for (double& v : b.d)
-                    v = std::clamp(v, 0.0, 255.0);
-                note = quantise(b, p);
-            } else {
-                note = translated(QT_TRANSLATE_NOOP("iat::isp", "Skipped: turn on tone mapping first"));
+    NoiseState noise(context.noise);
+    // Tone mapping's fixed window, which dynamic range compression shares.
+    Window window;
+    if (const Params p = paramsOf(StageId::ToneMap); display && p.spec && p.asInt("window") == 1) {
+        window = Range{p("win_black"), p("win_white")};
+        if (!(window->hi > window->lo))
+            window->hi = window->lo + 1e-6 * std::max(1.0, std::abs(window->lo));
+    }
+    Range used;
+
+    // The noise at every pixel, for detail enhancement and sharpening. Up to
+    // the denoise stage it follows from the noise model. What the curves of
+    // the tone stages make of it is found by trying: the image from before
+    // them goes through once more with noise of the known size added.
+    std::optional<Buffer> beforeTone;
+    std::vector<double> sigma;
+    const auto toneStages = [&](Buffer& x, Range* r, QString* drNote, QString* toneNote) {
+        if (pipeline.isEnabled(StageId::DynamicRange))
+            *drNote = dynamicRange(x, paramsOf(StageId::DynamicRange), window);
+        if (display)
+            *toneNote = toneMap(x, paramsOf(StageId::ToneMap), window, r);
+    };
+    const auto needSigma = [&]() -> const std::vector<double>& {
+        if (!sigma.empty())
+            return sigma;
+        const Buffer& base = beforeTone ? *beforeTone : b;
+        const NoiseModel m = noise.of(base);
+        sigma.resize(b.n());
+        for (std::size_t i = 0; i < b.n(); ++i)
+            sigma[i] = std::sqrt(m.variance(base.d[i]));
+        if (beforeTone) {
+            Buffer trial = *beforeTone;
+            const bool whole = std::all_of(trial.d.begin(), trial.d.end(), [](double v) { return v == std::floor(v); });
+            Gauss gauss;
+            for (std::size_t i = 0; i < trial.n(); ++i) {
+                trial.d[i] += sigma[i] * gauss();
+                if (whole)  // equalisation treats whole numbers differently
+                    trial.d[i] = std::round(trial.d[i]);
             }
-            break;
+            Range r;
+            QString n1, n2;
+            toneStages(trial, &r, &n1, &n2);
+            std::vector<double> d(b.n()), d2(b.n());
+            for (std::size_t i = 0; i < b.n(); ++i) {
+                d[i] = trial.d[i] - b.d[i];
+                d2[i] = d[i] * d[i];
+            }
+            d = boxBlur(d, b.w, b.h, 8);
+            d2 = boxBlur(d2, b.w, b.h, 8);
+            for (std::size_t i = 0; i < b.n(); ++i)
+                sigma[i] = std::sqrt(std::max(d2[i] - d[i] * d[i], 1e-12));
         }
-        result.notes[stageIndex(spec.id)] = note;
+        return sigma;
+    };
+    const bool wantsSigma = pipeline.isEnabled(StageId::Detail) || pipeline.isEnabled(StageId::Sharpen);
+
+    bool clipNegative = false;
+    for (const StageSpec& spec : stages()) {
+        const Params p = paramsOf(spec.id);
+        if (pipeline.isEnabled(spec.id) && p.spec) {
+            QString& note = result.notes[stageIndex(spec.id)];
+            switch (spec.id) {
+            case StageId::Temporal:    note = temporalDenoise(b, p, context, noise); break;
+            case StageId::BlackLevel:
+                note = blackLevel(b, p, noise);
+                clipNegative = p.asInt("clip") == 0;
+                break;
+            case StageId::DefectPixel: note = defectPixels(b, p, noise); break;
+            case StageId::DefectLine:  note = defectLines(b, p); break;
+            case StageId::Gain:        note = digitalGain(b, p, noise); break;
+            case StageId::Denoise:     note = denoise(b, p, noise); break;
+            case StageId::DynamicRange:
+                if (wantsSigma) {
+                    noise.of(b);
+                    beforeTone = b;
+                }
+                note = dynamicRange(b, p, window);
+                break;
+            case StageId::ToneMap:
+                if (wantsSigma && !beforeTone) {
+                    noise.of(b);
+                    beforeTone = b;
+                }
+                note = toneMap(b, p, window, &used);
+                if (!window && !p.is("shift")
+                    && (pipeline.isEnabled(StageId::BlackLevel) || pipeline.isEnabled(StageId::Gain)))
+                    note += QLatin1Char(' ')
+                            + translated(QT_TRANSLATE_NOOP("iat::isp", "(automatic, so black level and gain do not change the "
+                                                                       "picture; set a fixed input window to see them)"));
+                break;
+            case StageId::Detail:
+                note = detail(b, p, needSigma());
+                if (p.is("multiscale"))
+                    for (double& v : sigma)
+                        v *= p("fine");  // for sharpening
+                break;
+            case StageId::Sharpen:     note = sharpen(b, p, needSigma()); break;
+            case StageId::Output:
+                if (display) {
+                    for (double& v : b.d)
+                        v = std::clamp(v, 0.0, 255.0);
+                    note = quantise(b, p);
+                } else {
+                    note = translated(QT_TRANSLATE_NOOP("iat::isp", "Skipped: turn on tone mapping first"));
+                }
+                break;
+            }
+        }
+        if (spec.id == StageId::Denoise && clipNegative)
+            for (double& v : b.d)
+                v = std::max(v, 0.0);
+    }
+    if (display) {
+        result.windowLow = used.lo;
+        result.windowHigh = used.hi;
     }
 
     // Detail enhancement and sharpening can push display values past the ends.

@@ -1,7 +1,10 @@
 #pragma once
 
+#include "core/Calibration.h"
 #include "core/Image2D.h"
 #include "core/ImageStack.h"
+#include "core/NoiseModel.h"
+#include "ui/CalibrationDialog.h"
 #include "ui/ImagePanel.h"
 #include "ui/ImportImageDialog.h"
 #include "ui/ImageView.h"
@@ -10,6 +13,7 @@
 #include <QStringList>
 #include <QWidget>
 
+#include <functional>
 #include <limits>
 #include <optional>
 
@@ -47,6 +51,10 @@ struct MatVariable;
 //
 // e.g. light(:, :, k) − mean(dark, 3) with the defaults, or
 // light(:, :, k) − dark(:, :, j) when both panels show a single frame.
+//
+// The Calibration… button opens a window for the corrections beyond that
+// (flat field, defect map, saturation; core/Calibration.h) and the frames and
+// maps they need. They are off by default.
 //
 // A calibrated image can also be loaded from a file. Automatic calibration
 // is then off (the panel shows a red indicator) until that image is removed
@@ -100,9 +108,27 @@ public:
     void openDarkDialog();
     void openCalibratedDialog();
 
+    // Corrections beyond light − dark for the calibrated panel, with extra
+    // frames and maps (the Calibration… button). Off in every new tab.
+    CalibrationDialog* calibrationDialog();
+    void openCalibrationDialog();
+    const calibration::Settings& calibrationSettings() const { return m_calSettings; }
+    void setCalibrationSettings(const calibration::Settings& settings);
+    void loadExtra(CalibrationDialog::Extra what, const QStringList& paths);
+    void clearExtra(CalibrationDialog::Extra what);
+
     // Asks for a file name, then saves. exportTo() saves without asking.
     void exportFrom(ImagePanel* panel, ExportKind kind);
     void exportTo(ImagePanel* panel, ExportKind kind, const QString& path);
+
+    // File menu / Ctrl+S: exports the tab's main result. That is the single
+    // image, the calibrated image (three panels), or in the hyperspectral
+    // workspace the cube (FrameMat), the view (ImagePng) or the spectra
+    // (StackMat).
+    void exportCurrent(ExportKind kind);
+
+    // True if the tab holds anything that closing it would lose.
+    bool hasContent() const;
 
     bool isBusy() const { return m_pending > 0; }
 
@@ -130,6 +156,7 @@ private:
         QStringList notes;       // e.g. colour images converted to grey
         Image2D mean;            // mean(stack, 3), once statsReady
         double noise = std::numeric_limits<double>::quiet_NaN();
+        NoiseModel noiseModel;   // noise against brightness, for the image processing
         bool statsReady = false;
         Image2D shown;           // image on display; null while waiting for the mean
 
@@ -138,14 +165,15 @@ private:
     };
 
     // What the calibrated noise was calculated for: one light stack and one
-    // dark image (the mean, or frame darkFrame).
+    // dark image (the mean, or frame darkFrame), and the corrections in use.
     struct NoiseKey {
         quint64 light = 0;
         quint64 dark = 0;
         int darkFrame = -1;
+        quint64 corrections = 0;  // 0: none
         bool operator==(const NoiseKey& o) const
         {
-            return light == o.light && dark == o.dark && darkFrame == o.darkFrame;
+            return light == o.light && dark == o.dark && darkFrame == o.darkFrame && corrections == o.corrections;
         }
     };
 
@@ -162,13 +190,31 @@ private:
 
     void startLoad(Target target, const QStringList& paths);
     void onFileRead(Target target, const ReadResult& result);
-    std::optional<MatVariable> chooseVariable(Target target, const QString& path, const MatFileContents& contents);
+    static ReadResult readFiles(const QStringList& paths, bool isMat);
+    // The stack from the files; asks which variable, and reports errors.
+    // `what`: "light frames" etc.
+    std::optional<Source> sourceFrom(const ReadResult& result, const QString& what);
+    std::optional<MatVariable> chooseVariable(const QString& what, const QString& path, const MatFileContents& contents);
     void setSource(Target target, Source source);
     void startStats(Target target);
     void loadFailed(Target target);
     void refreshPanel(Target target, bool resetContrast);
     QString panelInfo(Target target) const;
     void updateCalibrated(bool resetContrast);
+    // Corrections beyond light − dark. The master frames and maps are made
+    // in the background whenever the settings or frames change.
+    void prepareCorrections();
+    void updateCalibrationDialog();
+    bool correctionsReady() const { return m_preparedReady; }
+    // The dark image to subtract, the calibrated image on display and the
+    // calibrated light stack, all with the corrections if they are on.
+    Image2D darkToSubtract() const;
+    Image2D calibratedImage() const;
+    calibration::CalibratedStack calibratedStack() const;
+    // What the image processing should know about a panel's image: the noise
+    // and the neighbouring frames. `frame` −1: the image on display.
+    isp::Context processingContext(Target target, int frame = -1) const;
+    calibration::CalibratedStack framesBehind(Target target) const;
     QString calibrationDescription() const;
     QString calibrationFormula(bool wholeStack) const;
     NoiseKey currentNoiseKey() const;
@@ -181,6 +227,7 @@ private:
     void linkViews();
     QStringList openDialog(const QString& title, bool multiple);
     QString defaultExportName(ImagePanel* panel, ExportKind kind) const;
+    void exportProcessedStack(ImagePanel* panel, const QString& path, const std::function<void(const QString&)>& finish);
 
     LayoutMode m_layout = LayoutMode::Single;
     QSplitter* m_splitter = nullptr;
@@ -207,6 +254,14 @@ private:
     // image mode); it is brought up to date when the three panels come back.
     bool m_calStale = false;
     bool m_calStaleResetContrast = false;
+
+    calibration::Settings m_calSettings;
+    Source m_extra[3];  // by CalibrationDialog::Extra
+    quint64 m_extraGeneration[3] = {0, 0, 0};
+    calibration::Prepared m_prepared;
+    bool m_preparedReady = false;
+    quint64 m_prepareGeneration = 0;
+    CalibrationDialog* m_calDialog = nullptr;
 
     HsiWorkspace* m_hsi = nullptr;
     ImportProvider m_importProvider;

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **Reopen closed tab** (File menu, Ctrl+Shift+T) brings back the last closed tab with its images and settings.
+- **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) in the image processing window, for presets and resets too.
+- **File menu: save** the tab's main result (the single image, the calibrated image or the hyperspectral cube) with Ctrl+S, or as a PNG with Ctrl+Shift+S.
+- Hyperspectral workspace: problems (a file that can't be read, a reference frame of the wrong size, a failed save) are shown above the image until they are solved or dismissed, and say when the view still shows the previous cube. They used to appear in the status bar for a few seconds only.
+- Hyperspectral workspace, fixed: changing between a rows/4 × cols/4 and a full-resolution method moved the kept areas and the white and colour references to another part of the image, so their spectra, and reflectance, came from the wrong pixels. They now stay in place, and so do zoom and pan.
+- Hyperspectral workspace: a sensor profile (`.iatsensor`) can be opened with **Open file…** or dropped.
+- Click an empty panel to choose files.
+- The window fits 1280 × 720 screens (it needed about 750 pixels of height), and its size and position are remembered.
+- A moving bar in the status bar while a tab is reading, calculating or saving.
+- **Calibration…** on the calibrated panel opens a window for corrections beyond light − dark: flat field from flat frames (with their own dark frames if needed), repair of defective pixels found in the dark and flat frames or given as a defect map, marking of saturated pixels (NaN), and combining frames without outliers. **Off by default**: the calibrated image is then light − dark, as before.
+- Image processing, **temporal denoise** (new first stage): averages a frame with its neighbours in the stack, motion-adaptive or plain.
+- Image processing, **noise that follows the brightness**: the denoisers, thresholds and sharpening use a noise model (read noise and photon noise) measured from the frames of the stack, or estimated from a single image. The noise left after each stage is followed through the pipeline, so detail enhancement and sharpening no longer mistake smoothed noise for detail.
+- Image processing, **fixed input window** for tone mapping (black and white point in DN): images stay comparable, and black level and gain show in the result. The default is still automatic, each image by itself.
+- Image processing: **Settings** menu to save the settings to a file (`.iatpipeline`), load them, or copy and paste them between panels. **Data (.mat) → All frames, processed…** puts every frame of the stack through the panel's processing.
+- **Changed results:** the black level stage keeps negative values by default (they were cut off at 0, which made dark areas too bright once averaged); "Clip at 0" now clips after denoising. The bilateral, guided and non-local means filters follow the brightness by default ("Noise level" → "One value for the whole image" is the old way). Pixels without a value (NaN) are bridged from their surroundings while processing instead of with the image's median.
+- Hyperspectral workspace, fixed: a dead pixel in the white frame spread to its neighbours during interpolation and denoising; the raw, dark and white frames could be shifted by different numbers of bits when only some of them were stored in the upper bits; spectral correction gave wrong reflectance for cubes that were already divided by the white frame; and colour from reflectance cubes was tinted by the channels' different sensitivities.
+- Hyperspectral workspace: MNF denoising measures the noise before interpolation, which otherwise makes the noise look smaller than it is.
+
 ## 0.5.0 (2026-11-23)
 
 - **Hyperspectral workspace**, the third position of the layout switch (icon: a stack of layers). It turns a raw 4 × 4 Fabry-Perot mosaic into a 16-band cube and works with it:

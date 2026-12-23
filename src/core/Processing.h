@@ -42,6 +42,9 @@ struct MeanStd {
 // As in MATLAB, a NaN anywhere in the input makes both results NaN.
 // Returns NaN for an empty input.
 MeanStd calculateImageStats(const Image2D& image);
+// The same over the finite pixels only, as MATLAB's "omitnan": for images in
+// which saturated pixels are marked with NaN.
+MeanStd calculateFiniteImageStats(const Image2D& image);
 MeanStd calculateImageStats(const ImageStack& stack);  // over all frames
 
 // calculateImageNoise.m

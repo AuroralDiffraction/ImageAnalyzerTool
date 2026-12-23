@@ -38,6 +38,8 @@ struct FrameCorrection {
     QString error;       // empty on success
     QStringList notes;
     bool reflectance = false;  // true if a white frame was used
+    // White minus dark, for whiteLevels(); empty without a white frame.
+    Image2D whiteSignal;
     bool ok() const { return error.isEmpty(); }
 };
 
@@ -45,6 +47,10 @@ struct FrameCorrection {
 // same size as the raw image. White pixels at or below the dark level give
 // NaN (no information).
 FrameCorrection applyReferenceFrames(const Image2D& raw, const ReferenceFrames& frames);
+
+// Mean of every channel (in channel order) over a raw mosaic, ignoring empty
+// pixels: Cube::whiteLevel for the white signal of the reference frames.
+QVector<double> channelMeans(const Image2D& mosaic, const MosaicLayout& layout);
 
 // ---------------------------------------------------------------------------
 // Spectral correction
@@ -86,6 +92,15 @@ double noiseGain(const SpectralCorrection& correction);
 
 // Applies the correction to every pixel. Band wavelengths become the
 // correction's centres (if it has them).
+//
+// The matrix is for channel signals (DN). In a reflectance cube each channel
+// was divided by its own white signal w = cube.whiteLevel, so that is put
+// back for the mixing and the result divided by the corrected white:
+//   C · (w ∘ ρ) / (C · w),
+// which keeps a white object at 1 in every band. Not needed (and not done)
+// if every row of the matrix already sums to 1, as in matrices made for
+// reflectance data. A band whose corrected white is not positive cannot be
+// corrected and keeps the measured channel.
 Cube applyCorrection(const Cube& cube, const SpectralCorrection& correction);
 
 } // namespace iat::hsi
