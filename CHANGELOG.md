@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-23)
 
 - **Reopen closed tab** (File menu, Ctrl+Shift+T) brings back the last closed tab with its images and settings.
 - **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) in the image processing window, for presets and resets too.
