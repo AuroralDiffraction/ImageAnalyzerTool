@@ -157,7 +157,7 @@ The `deploy` target packages the app so it runs on any 64-bit Windows PC, with n
 1. In Qt Creator, switch to the **Release** build configuration (the computer icon at the bottom left → Build: *Release*). If Release isn't listed, add it under **Projects → Build → Add → Release**.
 2. Build the `deploy` target: press **Ctrl+K**, type `cm deploy`, and press Enter. Or, from the command line: `cmake --build <build folder> --target deploy`.
 3. The result is in `<build folder>\dist\`:
-   - `ImageAnalyzerTool-0.5.0\`: `ImageAnalyzerTool.exe` with the Qt DLLs, plugin folders and (for MinGW) the GCC runtime.
+   - `ImageAnalyzerTool-0.5.0\`: `ImageAnalyzerTool.exe` with the Qt DLLs, plugin folders, (for MinGW) the GCC runtime, and the license files in `licenses\`.
    - `ImageAnalyzerTool-0.5.0.zip`: the same folder, zipped.
 
 Share the zip. The person unzips it anywhere and double-clicks `ImageAnalyzerTool.exe`. The .exe needs the files next to it, so keep the folder together and use a shortcut if you want it on the desktop. Windows may show "Windows protected your PC" for an unsigned app from the internet; click **More info → Run anyway**.
@@ -276,10 +276,11 @@ tests/       unit tests, UI smoke test, test-file generator
 .github/     GitHub Actions: build and test on every push, releases
 examples/    simulated example data and the script that makes it
 docs/        architecture notes and screenshots
+licenses/    license texts and notices that go into the package
 ```
 
 ## License
 
 Copyright 2026 AuroralDiffraction. Licensed under the [Apache License 2.0](LICENSE).
 
-The app uses [Qt 6](https://www.qt.io/), which has its own license (LGPLv3 for the open-source edition). The release packages contain Qt as separate, unmodified DLLs.
+The app uses [Qt 6](https://www.qt.io/), which has its own license (LGPLv3 for the open-source edition). The packages contain Qt as separate, unmodified DLLs, with its license texts and a link to its source code in the `licenses` folder.

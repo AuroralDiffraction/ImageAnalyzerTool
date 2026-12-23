@@ -1,0 +1,25 @@
+Image Analyzer Tool @PROJECT_VERSION@
+Copyright 2026 AuroralDiffraction
+Licensed under the Apache License 2.0, see LICENSE.txt.
+
+This package also contains the software below, under its own licenses.
+
+
+Qt @Qt6_VERSION@
+--------
+This application uses Qt, Copyright (C) The Qt Company Ltd. and other
+contributors, under the GNU Lesser General Public License version 3
+(LGPL-3.0.txt), which adds permissions to the GNU General Public License
+version 3 (GPL-3.0.txt).
+
+Qt is included as separate, unmodified DLLs (Qt6*.dll and the plugin
+folders). You may replace them with your own compatible build of Qt, and
+you may reverse engineer this application to debug such changes.
+
+Source code of this version of Qt:
+https://download.qt.io/archive/qt/@Qt6_VERSION_MAJOR@.@Qt6_VERSION_MINOR@/@Qt6_VERSION@/single/
+
+Qt itself contains third-party components, such as zlib, libpng and
+libjpeg-turbo. Their licenses and copyright notices are listed at:
+https://doc.qt.io/qt-6/licenses-used-in-qt.html
+@IAT_RUNTIME_NOTICE@

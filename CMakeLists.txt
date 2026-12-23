@@ -201,7 +201,8 @@ endif()
 # .zip of it, in <build folder>/dist:
 #
 #   dist/ImageAnalyzerTool-<version>/        ImageAnalyzerTool.exe + Qt DLLs,
-#                                            plugins and compiler runtime
+#                                            plugins, compiler runtime and
+#                                            license files (licenses/)
 #   dist/ImageAnalyzerTool-<version>.zip
 #
 # The target PC needs nothing installed (no Qt, no MinGW, no MATLAB). Build the
@@ -243,6 +244,30 @@ if(WIN32)
             endforeach()
         endif()
 
+        # License files, in licenses/ of the package: the app's own (Apache 2.0),
+        # and the notices and license texts that go with Qt (LGPLv3).
+        if(MINGW)
+            set(IAT_RUNTIME_NOTICE "
+
+GCC and MinGW-w64 runtime
+-------------------------
+libgcc_s_seh-1.dll and libstdc++-6.dll are under the GNU General Public
+License version 3 (GPL-3.0.txt) with the GCC Runtime Library Exception:
+https://www.gnu.org/licenses/gcc-exception-3.1.html
+libwinpthread-1.dll is part of MinGW-w64:
+https://www.mingw-w64.org/")
+        elseif(MSVC)
+            set(IAT_RUNTIME_NOTICE "
+
+Microsoft Visual C++ runtime
+----------------------------
+The Visual C++ runtime DLLs (such as msvcp140.dll and vcruntime140.dll) are
+Copyright (C) Microsoft Corporation, included as redistributable files under
+the Visual Studio license terms.")
+        endif()
+        set(_iat_notices "${CMAKE_CURRENT_BINARY_DIR}/generated/THIRD-PARTY-NOTICES.txt")
+        configure_file(licenses/THIRD-PARTY-NOTICES.txt.in "${_iat_notices}" @ONLY)
+
         add_custom_target(deploy
             COMMAND ${CMAKE_COMMAND} -E rm -rf "${IAT_DIST_DIR}" "${IAT_DIST_ROOT}/${IAT_DIST_NAME}.zip"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${IAT_DIST_DIR}"
@@ -252,6 +277,13 @@ if(WIN32)
             COMMAND "${IAT_WINDEPLOYQT}" --no-translations --no-opengl-sw --no-system-d3d-compiler
                     "${IAT_DIST_DIR}/$<TARGET_FILE_NAME:ImageAnalyzerTool>"
             ${_iat_runtime_commands}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${IAT_DIST_DIR}/licenses"
+            COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${IAT_DIST_DIR}/licenses/LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy
+                    "${_iat_notices}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/licenses/LGPL-3.0.txt"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/licenses/GPL-3.0.txt"
+                    "${IAT_DIST_DIR}/licenses"
             COMMAND ${CMAKE_COMMAND} -E chdir "${IAT_DIST_ROOT}"
                     ${CMAKE_COMMAND} -E tar cf "${IAT_DIST_NAME}.zip" --format=zip "${IAT_DIST_NAME}"
             COMMAND ${CMAKE_COMMAND} -E echo "Ready to share: ${IAT_DIST_ROOT}/${IAT_DIST_NAME}.zip"
